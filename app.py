@@ -523,7 +523,6 @@ st.markdown(f"""
 </table>
 </div>
 """.replace(",", "."), unsafe_allow_html=True)
-
 st.write("")
 st.markdown("### 📟 GERADORES SIMULTANEOS PARA O PROFIT PRO (IBOV À VISTA + MINI INDICE WIN)")
 st.caption("Ambos os indicadores usam exatamente os mesmos calculos do dia, mas cada um ja sai calibrado na sua propria escala de preco.")
@@ -597,50 +596,47 @@ def montar_codigo_ntsl(fator_mult, tag_ativo, modo_simplificado=False):
                 tag, cor_ntsl = "CALL WALL", "clLime"
             elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
                 tag, cor_ntsl = "PUT WALL", "clRed"
-elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
-tag, cor_ntsl = "GAMMA FLIP", "clAqua"
-elif gex_v >= 0:
-tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
-else:
-tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
-rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
-linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
-p_spot = int(round(ibov_ref * fator_mult))
-return f"""// =========================================================================
+            elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+            elif gex_v >= 0:
+                tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+            else:
+                tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+
+            rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
+
+        linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
+
+    p_spot = int(round(ibov_ref * fator_mult))
+    return f"""// =========================================================================
 // TERMINAL GAMMA {tag_ativo} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
 // Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
-linesDrawn : boolean;
+  linesDrawn : boolean;
+
 begin
-Plot({p_spot}.0);
-SetPlotColor(1, clAqua);
-SetPlotWidth(1, 2);
-if (not linesDrawn) then
-begin
+  Plot({p_spot}.0);
+  SetPlotColor(1, clAqua);
+  SetPlotWidth(1, 2);
+
+  if (not linesDrawn) then
+  begin
 {linhas_str}    linesDrawn := true;
-end;
+  end;
 end;"""
+
 codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV", modo_simplificado=False)
 codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN", modo_simplificado=True)
+
 col_gen1, col_gen2 = st.columns(2)
+
 with col_gen1:
-st.markdown("#### 🇧🇷 1. Indicador IBOV (Gráfico À Vista)")
-st.download_button(
-label="📥 Baixar Indicador IBOV (.txt)",
-data=codigo_ibov_ntsl,
-file_name="Indicador_IBOV_Profit.txt",
-mime="text/plain",
-key="dl_ibov"
-)
-st.code(codigo_ibov_ntsl, language="text")
+    st.markdown("#### 🇧🇷 1. Indicador IBOV (Gráfico À Vista)")
+    st.download_button("📥 Baixar Indicador IBOV (.txt)", codigo_ibov_ntsl, "Indicador_IBOV_Profit.txt", "text/plain", key="dl_ibov")
+    st.code(codigo_ibov_ntsl, language="text")
+
 with col_gen2:
-st.markdown("#### ⚡ 2. Indicador WIN / IND (Mini Índice Futuro)")
-st.download_button(
-label="📥 Baixar Indicador WIN (.txt)",
-data=codigo_win_ntsl,
-file_name="Indicador_WIN_Profit.txt",
-mime="text/plain",
-key="dl_win"
-)
-st.code(codigo_win_ntsl, language="text")
+    st.markdown("#### ⚡ 2. Indicador WIN / IND (Mini Índice Futuro)")
+    st.download_button("📥 Baixar Indicador WIN (.txt)", codigo_win_ntsl, "Indicador_WIN_Profit.txt", "text/plain", key="dl_win")
+    st.code(codigo_win_ntsl, language="text")
