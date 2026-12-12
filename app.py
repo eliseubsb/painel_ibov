@@ -1,0 +1,479 @@
+import os
+import streamlit as st
+import pandas as pd
+import numpy as np
+from scipy.stats import norm
+from scipy.optimize import brentq
+import plotly.graph_objects as go
+import yfinance as yf
+
+st.set_page_config(page_title="Terminal Gamma IBOV / WIN", page_icon="🇧🇷", layout="wide", initial_sidebar_state="collapsed")
+
+st.markdown("""
+<style>
+    .stApp { background-color: #090C10; color: #E2E8F0; }
+    label[data-testid="stWidgetLabel"] p { color: #E2E8F0 !important; font-weight: 600 !important; }
+    .kpi-card {
+        background-color: #11161D;
+        border: 1px solid #232A34;
+        border-radius: 8px;
+        padding: 14px 16px;
+        height: 100%;
+    }
+    .kpi-title { color: #8B949E; font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi-main { color: #FFFFFF; font-size: 1.50rem; font-weight: 800; margin: 4px 0; }
+    .kpi-pill { display: inline-block; background-color: #1B2838; color: #58A6FF; padding: 3px 10px; border-radius: 12px; font-size: 0.80rem; font-weight: 600; }
+    .kpi-pill-green { background-color: #122B22; color: #3FB950; }
+    .kpi-pill-red { background-color: #2D1619; color: #F85149; }
+    .legend-box {
+        background-color: #11161D;
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-size: 0.82rem;
+        line-height: 1.5;
+        height: 100%;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+ATIVOS_IBOV = {
+    "VALE3":  {"yf": "VALE3.SA",  "setor": "Commodities", "spot_fb": 58.50,  "peso": 0.14, "iv_base": 0.28},
+    "PETR4":  {"yf": "PETR4.SA",  "setor": "Commodities", "spot_fb": 37.80,  "peso": 0.13, "iv_base": 0.30},
+    "ITUB4":  {"yf": "ITUB4.SA",  "setor": "Bancos",      "spot_fb": 38.50,  "peso": 0.11, "iv_base": 0.25},
+    "BBDC4":  {"yf": "BBDC4.SA",  "setor": "Bancos",      "spot_fb": 15.20,  "peso": 0.06, "iv_base": 0.31},
+    "B3SA3":  {"yf": "B3SA3.SA",  "setor": "Bancos",      "spot_fb": 12.80,  "peso": 0.06, "iv_base": 0.34},
+    "BPAC11": {"yf": "BPAC11.SA", "setor": "Bancos",      "spot_fb": 36.00,  "peso": 0.05, "iv_base": 0.33},
+    "BBAS3":  {"yf": "BBAS3.SA",  "setor": "Bancos",      "spot_fb": 28.40,  "peso": 0.05, "iv_base": 0.26},
+    "ELET3":  {"yf": "ELET3.SA",  "setor": "Energia/Ind", "spot_fb": 41.20,  "peso": 0.05, "iv_base": 0.27},
+    "WEGE3":  {"yf": "WEGE3.SA",  "setor": "Energia/Ind", "spot_fb": 52.00,  "peso": 0.05, "iv_base": 0.26},
+    "ABEV3":  {"yf": "ABEV3.SA",  "setor": "Energia/Ind", "spot_fb": 12.90,  "peso": 0.04, "iv_base": 0.22},
+    "BOVA11": {"yf": "BOVA11.SA", "setor": "ETF Indice",  "spot_fb": 161.00, "peso": 0.26, "iv_base": 0.21},
+}
+
+def preco_bs(S, K, T, r, sigma, tipo):
+    d1 = (np.log(S / K) + (r + 0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
+    d2 = d1 - sigma * np.sqrt(T)
+    if tipo == "Call":
+        return S * norm.cdf(d1) - K * np.exp(-r * T) * norm.cdf(d2)
+    return K * np.exp(-r * T) * norm.cdf(-d2) - S * norm.cdf(-d1)
+
+def calcular_gregas_completas(premio, S, K, T, r, tipo, iv_fallback):
+    T = max(T, 1e-4)
+    try:
+        iv = brentq(lambda x: preco_bs(S, K, T, r, x, tipo) - premio, 0.05, 2.5, maxiter=40)
+    except Exception:
+        iv = iv_fallback
+    d1 = (np.log(S / K) + (r + 0.5 * iv ** 2) * T) / (iv * np.sqrt(T))
+    d2 = d1 - iv * np.sqrt(T)
+    pdf_d1 = norm.pdf(d1)
+    gamma = pdf_d1 / (S * iv * np.sqrt(T))
+    delta = norm.cdf(d1) if tipo == "Call" else norm.cdf(d1) - 1.0
+    vanna = -pdf_d1 * (d2 / iv)
+    return iv, delta, gamma, vanna
+
+@st.cache_data(ttl=300)
+def buscar_cotacoes():
+    spots = {}
+    for ticker, cfg in ATIVOS_IBOV.items():
+        try:
+            hist = yf.Ticker(cfg["yf"]).history(period="1d")
+            spots[ticker] = float(hist["Close"].iloc[-1]) if not hist.empty else cfg["spot_fb"]
+        except Exception:
+            spots[ticker] = cfg["spot_fb"]
+    ibov_pts = 165000.0
+    try:
+        hist_idx = yf.Ticker("^BVSP").history(period="1d")
+        if not hist_idx.empty and float(hist_idx["Close"].iloc[-1]) > 50000:
+            ibov_pts = float(hist_idx["Close"].iloc[-1])
+    except Exception:
+        pass
+    return spots, ibov_pts
+
+@st.cache_data(ttl=300)
+def buscar_historico_ibov(preco_ref):
+    try:
+        h = yf.Ticker("^BVSP").history(period="5d", interval="60m")
+        if not h.empty and float(h["Close"].iloc[-1]) > 50000:
+            fator = preco_ref / float(h["Close"].iloc[-1])
+            return (h["Close"] * fator).round(0).tolist()
+    except Exception:
+        pass
+    np.random.seed(15)
+    passos = np.random.normal(0, preco_ref * 0.003, 35)
+    serie = preco_ref - np.cumsum(passos[::-1])[::-1]
+    serie[-1] = preco_ref
+    return np.round(serie, 0).tolist()
+def carregar_dados(taxa_selic):
+    spots_live, ibov_auto = buscar_cotacoes()
+    if os.path.exists("cadeia_ibov_b3.parquet"):
+        df_b3 = pd.read_parquet("cadeia_ibov_b3.parquet")
+        data_ref = df_b3["Data_Ref"].iloc[0] if "Data_Ref" in df_b3.columns else "B3"
+        hoje = pd.Timestamp.today().normalize()
+        registros = list()
+        for _, row in df_b3.iterrows():
+            ativo = row["Ativo"]
+            if ativo not in spots_live:
+                continue
+            spot_atual = spots_live[ativo]
+            dte = max(int(np.busday_count(hoje.date(), pd.to_datetime(row["Vencimento"]).date())), 1)
+            T = dte / 252.0
+            horizonte = "Curto Prazo (0-5 DTE)" if dte <= 5 else ("Semanal / Mensal (6-25 DTE)" if dte <= 25 else "Longo Prazo (>25 DTE)")
+            strike = float(row["Strike"])
+            dist_pct = ((strike / spot_atual) - 1) * 100
+            if abs(dist_pct) > 10:
+                continue
+            faixa = round(dist_pct * 2) / 2
+            iv, delta, gamma, vanna = calcular_gregas_completas(float(row["Premio_Fech"]), float(row["Spot_Fech"]), strike, T, taxa_selic, row["Tipo"], ATIVOS_IBOV[ativo]["iv_base"])
+            oi = int(row["OI_Abs"])
+            vol_dia = int(row.get("Volume_Dia", max(int(oi * 0.35), 1)))
+            sinal = 1 if row["Tipo"] == "Call" else -1
+            fator_g = gamma * (spot_atual ** 2) * 0.01 / 1e6
+            fator_d = delta * spot_atual / 1e6
+            fator_v = vanna * spot_atual * 0.01 / 1e6
+            registros.append({
+                "Ativo": ativo, "Setor": ATIVOS_IBOV[ativo]["setor"], "Spot": spot_atual,
+                "Tipo": row["Tipo"], "DTE": dte, "Horizonte": horizonte,
+                "Faixa_Spot_%": faixa, "OI": oi, "Vol": vol_dia, "IV_%": iv * 100,
+                "DEX_OI": oi * fator_d, "DEX_Vol": vol_dia * fator_d,
+                "GEX_OI": sinal * oi * fator_g, "GEX_Vol": sinal * vol_dia * fator_g,
+                "Vanna_OI": oi * fator_v, "Vanna_Vol": vol_dia * fator_v
+            })
+        if registros:
+            return pd.DataFrame(registros), ibov_auto, f"B3 Oficial ({data_ref})"
+
+    np.random.seed(42)
+    registros = list()
+    for ativo, cfg in ATIVOS_IBOV.items():
+        spot_atual = spots_live[ativo]
+        for dte in (3, 10, 15, 22, 35, 50):
+            T = dte / 252.0
+            horizonte = "Curto Prazo (0-5 DTE)" if dte <= 5 else ("Semanal / Mensal (6-25 DTE)" if dte <= 25 else "Longo Prazo (>25 DTE)")
+            for m in np.arange(-0.075, 0.08, 0.005):
+                strike = round(spot_atual * (1 + m), 2)
+                faixa = round(m * 200) / 2
+                iv = np.clip(cfg["iv_base"] - 0.32 * m + 0.75 * (m ** 2), 0.13, 0.75)
+                liq = np.exp(-20 * (m ** 2)) * (150000 / spot_atual) * cfg["peso"] * 6
+                for tipo, mult in (("Call", 1.25 if m >= 0 else 0.55), ("Put", 1.35 if m <= 0 else 0.50)):
+                    oi = int(np.random.poisson(liq * mult))
+                    if oi == 0:
+                        continue
+                    vol_dia = int(oi * np.random.uniform(0.20, 1.35) * (2.0 if abs(m) < 0.015 else 0.4))
+                    d1 = (np.log(spot_atual / strike) + (taxa_selic + 0.5 * iv ** 2) * T) / (iv * np.sqrt(T))
+                    d2 = d1 - iv * np.sqrt(T)
+                    gamma = norm.pdf(d1) / (spot_atual * iv * np.sqrt(T))
+                    delta = norm.cdf(d1) if tipo == "Call" else norm.cdf(d1) - 1.0
+                    vanna = -norm.pdf(d1) * (d2 / iv)
+                    sinal = 1 if tipo == "Call" else -1
+                    fator_g = gamma * (spot_atual ** 2) * 0.01 / 1e6
+                    fator_d = delta * spot_atual / 1e6
+                    fator_v = vanna * spot_atual * 0.01 / 1e6
+                    registros.append({
+                        "Ativo": ativo, "Setor": cfg["setor"], "Spot": spot_atual,
+                        "Tipo": tipo, "DTE": dte, "Horizonte": horizonte,
+                        "Faixa_Spot_%": faixa, "OI": oi, "Vol": vol_dia, "IV_%": iv * 100,
+                        "DEX_OI": oi * fator_d, "DEX_Vol": vol_dia * fator_d,
+                        "GEX_OI": sinal * oi * fator_g, "GEX_Vol": sinal * vol_dia * fator_g,
+                        "Vanna_OI": oi * fator_v, "Vanna_Vol": vol_dia * fator_v
+                    })
+    return pd.DataFrame(registros), ibov_auto, "Sintetico + Live"
+
+st.sidebar.header("🇧🇷 Filtros IBOV / WIN")
+setores_disp = ["Commodities", "Bancos", "Energia/Ind", "ETF Indice"]
+setores_sel = st.sidebar.multiselect("Motores do IBOV:", setores_disp, default=setores_disp)
+horizontes = st.sidebar.multiselect("Vencimentos:", ("Curto Prazo (0-5 DTE)", "Semanal / Mensal (6-25 DTE)", "Longo Prazo (>25 DTE)"), default=("Curto Prazo (0-5 DTE)", "Semanal / Mensal (6-25 DTE)"))
+ativos_validos = [k for k, v in ATIVOS_IBOV.items() if v["setor"] in setores_sel]
+ativos = st.sidebar.multiselect("Ativos:", ativos_validos, default=ativos_validos)
+selic = st.sidebar.slider("Selic (% a.a.):", 8.0, 16.0, 12.25, 0.25) / 100.0
+if st.sidebar.button("Atualizar Cotacoes"):
+    st.cache_data.clear()
+
+df_raw, ibov_auto, fonte_txt = carregar_dados(selic)
+
+top1, top2, top3 = st.columns((1.1, 1.1, 2.2))
+with top1:
+    ibov_input = st.number_input("Cotacao Atual IBOV (Pts)", min_value=50000.0, max_value=300000.0, value=float(round(ibov_auto, 0)), step=100.0)
+ibov_ref = ibov_input
+
+df_raw["Faixa_Limpa_%"] = df_raw["Faixa_Spot_%"].round(0)
+df_raw["Pontos_IBOV"] = (ibov_ref * (1 + df_raw["Faixa_Limpa_%"] / 100.0)).round(0).astype(int)
+df = df_raw[(df_raw["Horizonte"].isin(horizontes)) & (df_raw["Ativo"].isin(ativos)) & (df_raw["Faixa_Limpa_%"].between(-7.0, 7.0))]
+
+if df.empty:
+    st.warning("Selecione pelo menos um setor, vencimento e ativo na barra lateral.")
+    st.stop()
+
+grp = df.groupby("Pontos_IBOV").agg(
+    DEX_OI=("DEX_OI", "sum"), DEX_Vol=("DEX_Vol", "sum"),
+    GEX_OI=("GEX_OI", "sum"), GEX_Vol=("GEX_Vol", "sum"),
+    Vanna_OI=("Vanna_OI", "sum"), Vanna_Vol=("Vanna_Vol", "sum"),
+    OI=("OI", "sum"), Vol=("Vol", "sum")
+).sort_index()
+
+net_gex = grp["GEX_OI"].sum()
+net_dex = grp["DEX_OI"].sum()
+cw_pts = int(df[df["Tipo"] == "Call"].groupby("Pontos_IBOV")["GEX_OI"].sum().idxmax())
+pw_pts = int(df[df["Tipo"] == "Put"].groupby("Pontos_IBOV")["GEX_OI"].sum().idxmin())
+gf_pts = int(grp["GEX_OI"].abs().idxmin())
+
+with top2:
+    st.markdown(f"""
+    <div class="kpi-card">
+        <div class="kpi-title">SPOT IBOV EQUIVALENTE</div>
+        <div class="kpi-main">{int(ibov_ref):,} pts</div>
+        <span class="kpi-pill kpi-pill-green">Fonte: {fonte_txt}</span>
+    </div>
+    """.replace(",", "."), unsafe_allow_html=True)
+
+with top3:
+    st.markdown(f"""
+    <div class="kpi-card">
+        <div class="kpi-title">NIVEIS INSTITUCIONAIS IBOV (COMMODITIES + BANCOS + BOVA11)</div>
+        <div style="font-size:1.10rem; font-weight:700; color:#F8FAFC; margin-top:8px;">
+            Gamma Flip: <span style="color:#00E5FF;">{gf_pts:,} pts</span> &nbsp;|&nbsp;
+            Call Wall: <span style="color:#00E676;">{cw_pts:,} pts</span> &nbsp;|&nbsp;
+            Put Wall: <span style="color:#FF9100;">{pw_pts:,} pts</span>
+        </div>
+    </div>
+    """.replace(",", "."), unsafe_allow_html=True)
+
+st.write("")
+
+r1, r2, r3 = st.columns(3)
+with r1:
+    regime_g = "MM LONGO (Estabiliza)" if net_gex >= 0 else "MM CURTO (Acelera)"
+    pill_g = "kpi-pill-green" if net_gex >= 0 else "kpi-pill-red"
+    st.markdown(f"""
+    <div class="kpi-card">
+        <div class="kpi-title">MM (GAMA IBOV)</div>
+        <div class="kpi-main">{regime_g}</div>
+        <span class="kpi-pill {pill_g}">GEX liquido: R$ {net_gex:,.1f} M</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+with r2:
+    regime_d = "ALTISTA (Compra)" if net_dex >= 0 else "BAIXISTA (Venda)"
+    pill_d = "kpi-pill-green" if net_dex >= 0 else "kpi-pill-red"
+    st.markdown(f"""
+    <div class="kpi-card">
+        <div class="kpi-title">FLUXO (DELTA IBOV)</div>
+        <div class="kpi-main">{regime_d}</div>
+        <span class="kpi-pill {pill_d}">DEX liquido: R$ {net_dex:,.1f} M</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+with r3:
+    gex_setor = df.groupby("Setor")["GEX_OI"].sum()
+    motor_lider = gex_setor.abs().idxmax()
+    val_motor = gex_setor[motor_lider]
+    st.markdown(f"""
+    <div class="kpi-card">
+        <div class="kpi-title">MOTOR DOMINANTE DO DIA</div>
+        <div class="kpi-main">{motor_lider}</div>
+        <span class="kpi-pill">GEX Setor: R$ {val_motor:+,.1f} M</span>
+    </div>
+    """, unsafe_allow_html=True)
+st.markdown("### 🎯 ESTRUTURA GAMA & RISCO + MAPA DE PRESSAO TRIPLA (IBOV)")
+
+y_vals = [f"{p:,}".replace(",", ".") for p in grp.index]
+spot_idx = int(np.abs(grp.index - ibov_ref).argmin())
+spot_txt = f"IBOV: {int(ibov_ref):,}".replace(",", ".")
+
+layout_triplo = dict(
+    paper_bgcolor="#090C10", plot_bgcolor="#0D1117",
+    font=dict(color="#F8FAFC", size=13),
+    barmode="overlay", showlegend=False, height=560,
+    xaxis=dict(gridcolor="#1C2128", zerolinecolor="#475569", tickfont=dict(size=12, color="#CBD5E1")),
+    yaxis=dict(gridcolor="#1C2128", type="category", tickfont=dict(size=13, color="#FFFFFF")),
+    margin=dict(l=75, r=15, t=45, b=25)
+)
+
+col_d, col_g, col_v = st.columns(3)
+
+with col_d:
+    fig_d = go.Figure()
+    fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 145, 0, 0.25)" for v in grp["DEX_OI"]]))
+    fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF9100" for v in grp["DEX_Vol"]], width=0.45))
+    fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
+    fig_d.update_layout(title=dict(text="DELTA FLOW (DEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    st.plotly_chart(fig_d, use_container_width=True)
+
+with col_g:
+    fig_g = go.Figure()
+    fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_OI"], orientation="h", marker_color=["rgba(170, 0, 255, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["GEX_OI"]]))
+    fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_Vol"], orientation="h", marker_color=["#AA00FF" if v >= 0 else "#FF9100" for v in grp["GEX_Vol"]], width=0.45))
+    fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
+    fig_g.update_layout(title=dict(text="EXPOSICAO GAMA (GEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    st.plotly_chart(fig_g, use_container_width=True)
+
+with col_v:
+    fig_v = go.Figure()
+    fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 23, 68, 0.25)" for v in grp["Vanna_OI"]]))
+    fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF1744" for v in grp["Vanna_Vol"]], width=0.45))
+    fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
+    fig_v.update_layout(title=dict(text="VANNA (dDelta/dVol) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    st.plotly_chart(fig_v, use_container_width=True)
+
+st.write("")
+st.markdown("### 🏦 MATRIZ DETALHADA POR ATIVO E SETOR DO IBOV (+ PONTOS EXATOS & FLUXO)")
+
+df_mat = df.copy()
+df_mat["Strike_Exato_R$"] = (df_mat["Spot"] * (1 + df_mat["Faixa_Spot_%"] / 100.0)).round(2)
+
+linhas_matriz = list()
+for ativo_nome in sorted(df_mat["Ativo"].unique()):
+    sub = df_mat[df_mat["Ativo"] == ativo_nome]
+    spot_a = float(sub["Spot"].iloc[0])
+    setor_a = sub["Setor"].iloc[0]
+
+    sub_c = sub[sub["Tipo"] == "Call"]
+    sub_p = sub[sub["Tipo"] == "Put"]
+
+    if not sub_c.empty:
+        grp_c = sub_c.groupby("Strike_Exato_R$")["GEX_OI"].sum()
+        call_r = float(grp_c.idxmax())
+        call_ibov = int(round(ibov_ref * (call_r / spot_a)))
+        oi_c = int(sub_c["OI"].sum())
+        vol_c = int(sub_c["Vol"].sum())
+    else:
+        call_r, call_ibov, oi_c, vol_c = spot_a, int(ibov_ref), 0, 0
+
+    if not sub_p.empty:
+        grp_p = sub_p.groupby("Strike_Exato_R$")["GEX_OI"].sum()
+        put_r = float(grp_p.idxmin())
+        put_ibov = int(round(ibov_ref * (put_r / spot_a)))
+        oi_p = int(sub_p["OI"].sum())
+        vol_p = int(sub_p["Vol"].sum())
+    else:
+        put_r, put_ibov, oi_p, vol_p = spot_a, int(ibov_ref), 0, 0
+
+    oi_tot = max(oi_c + oi_p, 1)
+    vol_tot = vol_c + vol_p
+    ratio_vo = vol_tot / oi_tot
+
+    if ratio_vo > 0.85 and vol_c > vol_p:
+        status_at = "🟢 Abertura Call (Alta)"
+    elif ratio_vo > 0.85 and vol_p >= vol_c:
+        status_at = "🔴 Abertura Put (Baixa)"
+    elif ratio_vo <= 0.45:
+        status_at = "🔵 Muro Passivo (Defesa)"
+    else:
+        status_at = "🟡 Realizacao / Giro"
+
+    linhas_matriz.append({
+        "Ativo": ativo_nome, "Setor": setor_a, "Spot": spot_a, "Status_Fluxo": status_at,
+        "Call_R$": call_r, "Call_IBOV": call_ibov, "Put_R$": put_r, "Put_IBOV": put_ibov,
+        "OI_Call": oi_c, "OI_Put": oi_p, "Vol_Call": vol_c, "Vol_Put": vol_p,
+        "Net_GEX": float(sub["GEX_OI"].sum()), "Net_DEX": float(sub["DEX_OI"].sum()),
+        "IV_Media": float(sub["IV_%"].mean())
+    })
+
+tabela_ativos = pd.DataFrame(linhas_matriz)
+st.dataframe(
+    tabela_ativos.style.format({
+        "Spot": "R$ {:.2f}", "Call_R$": "R$ {:.2f}", "Call_IBOV": "{:,.0f} pts",
+        "Put_R$": "R$ {:.2f}", "Put_IBOV": "{:,.0f} pts", "OI_Call": "{:,.0f}",
+        "OI_Put": "{:,.0f}", "Vol_Call": "{:,.0f}", "Vol_Put": "{:,.0f}",
+        "Net_GEX": "R$ {:,.2f} M", "Net_DEX": "R$ {:,.2f} M", "IV_Media": "{:.1f}%"
+    }),
+    use_container_width=True, hide_index=True
+)
+
+st.write("")
+st.markdown("### 📟 GERADOR DE INDICADOR PARA O PROFIT PRO — IBOV / WIN (9 NIVEIS REAIS ACIMA + 9 ABAIXO)")
+
+col_p1, col_p2 = st.columns((1, 2))
+with col_p1:
+    converter_win = st.checkbox("Converter pontos do IBOV para Mini Indice (WIN / IND)?", value=True)
+    win_atual = st.number_input("Cotacao Atual WIN / IND:", min_value=50000, max_value=300000, value=167600, step=50)
+
+fator_conv = (win_atual / ibov_ref) if converter_win else 1.0
+prefixo_idx = "WIN" if converter_win else "IBOV"
+regime_str = "LONG GAMMA (REJEICAO)" if net_gex >= 0 else "SHORT GAMMA (ACELERACAO)"
+
+df_tmp = df_raw[df_raw["Ativo"].isin(ativos)].copy()
+df_tmp["Strike_R$"] = (df_tmp["Spot"] * (1 + df_tmp["Faixa_Spot_%"] / 100.0)).round(2)
+df_tmp["Nivel_Real"] = (ibov_ref * (df_tmp["Strike_R$"] / df_tmp["Spot"])).round(0).astype(int)
+df_tmp["Vol_Positivo"] = np.where(df_tmp["Tipo"] == "Call", df_tmp["Vol"], 0)
+df_tmp["Vol_Negativo"] = np.where(df_tmp["Tipo"] == "Put", -df_tmp["Vol"], 0)
+
+df_export = df_tmp.groupby("Nivel_Real").agg(
+    DEX_OI=("DEX_OI", "sum"), GEX_OI=("GEX_OI", "sum"),
+    Vol_Pos=("Vol_Positivo", "sum"), Vol_Neg=("Vol_Negativo", "sum")
+).reset_index().sort_values("Nivel_Real")
+
+df_export["Forca_Total"] = df_export["GEX_OI"].abs() * 10 + df_export["DEX_OI"].abs() + (df_export["Vol_Pos"] + df_export["Vol_Neg"].abs()) / 100000.0
+
+def filtrar_sem_sobreposicao(df_sub, min_dist=180):
+    selecionados = list()
+    ultimo_nivel = None
+    for _, row in df_sub.iterrows():
+        nv = int(row["Nivel_Real"])
+        if ultimo_nivel is None or abs(nv - ultimo_nivel) >= min_dist:
+            selecionados.append(row)
+            ultimo_nivel = nv
+        if len(selecionados) == 9:
+            break
+    return pd.DataFrame(selecionados)
+
+spot_int = int(round(ibov_ref))
+acima_cand = df_export[df_export["Nivel_Real"] > spot_int].sort_values(["Nivel_Real", "Forca_Total"], ascending=[True, False])
+abaixo_cand = df_export[df_export["Nivel_Real"] < spot_int].sort_values(["Nivel_Real", "Forca_Total"], ascending=[False, False])
+
+acima_9 = filtrar_sem_sobreposicao(acima_cand, min_dist=180)
+abaixo_9 = filtrar_sem_sobreposicao(abaixo_cand, min_dist=180)
+
+grade_18_niveis = pd.concat([acima_9, abaixo_9]).sort_values("Nivel_Real", ascending=False)
+max_forca = max(grade_18_niveis["Forca_Total"].max(), 0.001) if not grade_18_niveis.empty else 1.0
+
+linhas_profit_ntsl = ""
+for _, row_p in grade_18_niveis.iterrows():
+    nivel_pt = int(round(row_p["Nivel_Real"] * fator_conv))
+    gex_v = float(row_p["GEX_OI"])
+    dex_v = float(row_p["DEX_OI"])
+    vp_k = int(round(row_p["Vol_Pos"] / 1000.0))
+    vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
+
+    if abs(nivel_pt - int(round(cw_pts * fator_conv))) <= 120:
+        tag, cor_ntsl = "CALL WALL", "clLime"
+    elif abs(nivel_pt - int(round(pw_pts * fator_conv))) <= 120:
+        tag, cor_ntsl = "PUT WALL", "clRed"
+    elif abs(nivel_pt - int(round(gf_pts * fator_conv))) <= 120:
+        tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+    elif gex_v >= 0:
+        tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+    else:
+        tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+
+    espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
+    estilo = 0 if espessura >= 3 else 1
+    rotulo_completo = f"{nivel_pt} | {tag} | GEX:{gex_v:+.2f}M | DEX:{dex_v:+.2f}M | Vol:+{vp_k}k/-{vn_k}k"
+    linhas_profit_ntsl += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo_completo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
+
+p_spot_plot = int(round(ibov_ref * fator_conv))
+
+codigo_ntsl = f"""// =========================================================================
+// TERMINAL GAMMA {prefixo_idx} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
+// Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
+// =========================================================================
+var
+  linesDrawn : boolean;
+
+begin
+  Plot({p_spot_plot}.0);
+  SetPlotColor(1, clAqua);
+  SetPlotWidth(1, 2);
+
+  if (not linesDrawn) then
+  begin
+{linhas_profit_ntsl}    linesDrawn := true;
+  end;
+end;"""
+
+with col_p2:
+    st.code(codigo_ntsl, language="text")
+    st.download_button(
+        label="📥 Baixar Codigo Limpo IBOV / WIN para o Profit (.txt)",
+        data=codigo_ntsl,
+        file_name=f"Indicador_{prefixo_idx}_Profit.txt",
+        mime="text/plain"
+    )
