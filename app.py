@@ -1,4 +1,6 @@
 import os
+import io
+import zipfile
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -25,14 +27,6 @@ st.markdown("""
     .kpi-pill { display: inline-block; background-color: #1B2838; color: #58A6FF; padding: 3px 10px; border-radius: 12px; font-size: 0.80rem; font-weight: 600; }
     .kpi-pill-green { background-color: #122B22; color: #3FB950; }
     .kpi-pill-red { background-color: #2D1619; color: #F85149; }
-    .legend-box {
-        background-color: #11161D;
-        border-radius: 8px;
-        padding: 12px 14px;
-        font-size: 0.82rem;
-        line-height: 1.5;
-        height: 100%;
-    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -89,22 +83,86 @@ def buscar_cotacoes():
         pass
     return spots, ibov_pts
 
-@st.cache_data(ttl=300)
-def buscar_historico_ibov(preco_ref):
-    try:
-        h = yf.Ticker("^BVSP").history(period="5d", interval="60m")
-        if not h.empty and float(h["Close"].iloc[-1]) > 50000:
-            fator = preco_ref / float(h["Close"].iloc[-1])
-            return (h["Close"] * fator).round(0).tolist()
-    except Exception:
-        pass
-    np.random.seed(15)
-    passos = np.random.normal(0, preco_ref * 0.003, 35)
-    serie = preco_ref - np.cumsum(passos[::-1])[::-1]
-    serie[-1] = preco_ref
-    return np.round(serie, 0).tolist()
-def carregar_dados(taxa_selic):
+def formatar_valor_fin(val_milhoes):
+    val_reais = val_milhoes * 1e6
+    if abs(val_reais) >= 1e6:
+        return f"{val_milhoes:+.2f}M".replace(".", ",")
+    elif abs(val_reais) >= 1e3:
+        return f"{val_reais / 1e3:+.1f}K".replace(".", ",")
+    return f"{val_reais:+.0f}"
+def processar_zip_b3_ibov(arquivo_zip, spots_live, ibov_auto, taxa_selic):
+    registros = list()
+    spots_fech = dict()
+    with zipfile.ZipFile(io.BytesIO(arquivo_zip.read())) as z:
+        nome_txt = [f for f in z.namelist() if f.upper().endswith(".TXT")][0]
+        linhas = z.open(nome_txt).read().decode("latin1").splitlines()
+
+    mapa_prefixo = {k[:4]: k for k in ATIVOS_IBOV.keys()}
+    data_arq = "B3"
+
+    for linha in linhas:
+        if linha.startswith("00"):
+            data_arq = f"{linha[23:31]}"
+        if not linha.startswith("01"):
+            continue
+        ticker = linha[12:24].strip()
+        tp_merc = linha[24:27].strip()
+        preco_fech = int(linha[108:121]) / 100.0
+        vol_contratos = int(linha[152:170])
+        strike = int(linha[188:201]) / 100.0
+        vencimento = linha[202:210].strip()
+
+        if tp_merc == "010" and ticker in ATIVOS_IBOV:
+            spots_fech[ticker] = preco_fech
+
+        pref = ticker[:4]
+        if tp_merc in ("070", "080") and pref in mapa_prefixo and vol_contratos > 0:
+            ativo_real = mapa_prefixo[pref]
+            registros.append({
+                "Ativo": ativo_real, "Tipo": "Call" if tp_merc == "070" else "Put",
+                "Strike": strike, "Vencimento": pd.to_datetime(vencimento, format="%Y%m%d"),
+                "Premio_Fech": preco_fech, "OI_Abs": vol_contratos, "Volume_Dia": vol_contratos
+            })
+
+    hoje = pd.Timestamp.today().normalize()
+    saida = list()
+    for r in registros:
+        ativo = r["Ativo"]
+        spot_f = spots_fech.get(ativo, spots_live.get(ativo, 0))
+        spot_a = spots_live.get(ativo, spot_f)
+        if spot_f <= 0 or spot_a <= 0:
+            continue
+        dte = max(int(np.busday_count(hoje.date(), r["Vencimento"].date())), 1)
+        T = dte / 252.0
+        horizonte = "Curto Prazo (0-5 DTE)" if dte <= 5 else ("Semanal / Mensal (6-25 DTE)" if dte <= 25 else "Longo Prazo (>25 DTE)")
+        dist_pct = ((r["Strike"] / spot_a) - 1.0) * 100.0
+        if abs(dist_pct) > 10.0:
+            continue
+        faixa = round(dist_pct * 2) / 2
+        iv, delta, gamma, vanna = calcular_gregas_completas(r["Premio_Fech"], spot_f, r["Strike"], T, taxa_selic, r["Tipo"], ATIVOS_IBOV[ativo]["iv_base"])
+        oi = r["OI_Abs"]
+        vol_dia = r["Volume_Dia"]
+        sinal = 1 if r["Tipo"] == "Call" else -1
+        fator_g = gamma * (spot_a ** 2) * 0.01 / 1e6
+        fator_d = delta * spot_a / 1e6
+        fator_v = vanna * spot_a * 0.01 / 1e6
+        saida.append({
+            "Ativo": ativo, "Setor": ATIVOS_IBOV[ativo]["setor"], "Spot": spot_a,
+            "Tipo": r["Tipo"], "DTE": dte, "Horizonte": horizonte,
+            "Faixa_Spot_%": faixa, "OI": oi, "Vol": vol_dia, "IV_%": iv * 100.0,
+            "DEX_OI": oi * fator_d, "DEX_Vol": vol_dia * fator_d,
+            "GEX_OI": sinal * oi * fator_g, "GEX_Vol": sinal * vol_dia * fator_g,
+            "Vanna_OI": oi * fator_v, "Vanna_Vol": vol_dia * fator_v
+        })
+    return pd.DataFrame(saida), ibov_auto, f"B3 Oficial ZIP ({data_arq})"
+
+def carregar_dados(taxa_selic, arquivo_upload=None):
     spots_live, ibov_auto = buscar_cotacoes()
+    if arquivo_upload is not None:
+        df_up, ib_up, txt_up = processar_zip_b3_ibov(arquivo_upload, spots_live, ibov_auto, taxa_selic)
+        if not df_up.empty:
+            return df_up, ib_up, txt_up
+
     if os.path.exists("cadeia_ibov_b3.parquet"):
         df_b3 = pd.read_parquet("cadeia_ibov_b3.parquet")
         data_ref = df_b3["Data_Ref"].iloc[0] if "Data_Ref" in df_b3.columns else "B3"
@@ -176,6 +234,8 @@ def carregar_dados(taxa_selic):
                         "Vanna_OI": oi * fator_v, "Vanna_Vol": vol_dia * fator_v
                     })
     return pd.DataFrame(registros), ibov_auto, "Sintetico + Live"
+st.sidebar.header("📂 Dados Oficiais da B3")
+arq_b3_zip = st.sidebar.file_uploader("Subir COTAHIST_D...ZIP da B3:", type=["zip"], key="up_b3_ibov")
 
 st.sidebar.header("🇧🇷 Filtros IBOV / WIN")
 setores_disp = ["Commodities", "Bancos", "Energia/Ind", "ETF Indice"]
@@ -187,7 +247,7 @@ selic = st.sidebar.slider("Selic (% a.a.):", 8.0, 16.0, 12.25, 0.25) / 100.0
 if st.sidebar.button("Atualizar Cotacoes"):
     st.cache_data.clear()
 
-df_raw, ibov_auto, fonte_txt = carregar_dados(selic)
+df_raw, ibov_auto, fonte_txt = carregar_dados(selic, arq_b3_zip)
 
 top1, top2, top3 = st.columns((1.1, 1.1, 2.2))
 with top1:
@@ -330,15 +390,13 @@ col_cfg1, col_cfg2 = st.columns(2)
 with col_cfg1:
     converter_win = st.checkbox("Converter pontos do IBOV para Mini Indice (WIN / IND)?", value=True)
 with col_cfg2:
-    win_atual = st.number_input("Cotacao Atual WIN / IND (para calibrar tabela e Profit):", min_value=50000, max_value=300000, value=167600, step=50)
+    win_atual_input = st.number_input("Cotacao Atual WIN / IND (para calibrar tabela e Profit):", min_value=50000, max_value=300000, value=167600, step=50, key="num_win_duplo")
 
-fator_win_tab = (win_atual / ibov_ref) if converter_win else 1.0
+fator_win_tab = (win_atual_input / ibov_ref) if converter_win else 1.0
 
 df_niv = df.copy()
 df_niv["Strike_Exato_R$"] = (df_niv["Spot"] * (1 + df_niv["Faixa_Spot_%"] / 100.0)).round(2)
 df_niv["Pontos_IBOV_Exato"] = ibov_ref * (df_niv["Strike_Exato_R$"] / df_niv["Spot"])
-
-# Agrupa em faixas de 250 pontos do IBOV para acumular todas as acoes nos niveis correspondentes
 df_niv["Nivel_IBOV"] = (df_niv["Pontos_IBOV_Exato"] / 250.0).round(0).astype(int) * 250
 df_niv = df_niv[df_niv["Nivel_IBOV"].between(ibov_ref * 0.93, ibov_ref * 1.07)]
 
@@ -348,12 +406,9 @@ for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
     sub_c = sub_n[sub_n["Tipo"] == "Call"]
     sub_p = sub_n[sub_n["Tipo"] == "Put"]
 
-    oi_c = int(sub_c["OI"].sum())
-    oi_p = int(sub_p["OI"].sum())
-    vol_c = int(sub_c["Vol"].sum())
-    vol_p = int(sub_p["Vol"].sum())
-    net_g = float(sub_n["GEX_OI"].sum())
-    net_d = float(sub_n["DEX_OI"].sum())
+    oi_c, oi_p = int(sub_c["OI"].sum()), int(sub_p["OI"].sum())
+    vol_c, vol_p = int(sub_c["Vol"].sum()), int(sub_p["Vol"].sum())
+    net_g, net_d = float(sub_n["GEX_OI"].sum()), float(sub_n["DEX_OI"].sum())
 
     top_3_ativos = (
         sub_n.assign(Forca=sub_n["GEX_OI"].abs() + sub_n["DEX_OI"].abs())
@@ -380,13 +435,8 @@ for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
         "Nivel_IBOV": int(nivel_pts),
         "Nivel_WIN_Est": int(round(nivel_pts * fator_win_tab)),
         "Status_Fluxo": status_n,
-        "OI_Call": oi_c,
-        "OI_Put": oi_p,
-        "Vol_Call": vol_c,
-        "Vol_Put": vol_p,
-        "Net_GEX": net_g,
-        "Net_DEX": net_d,
-        "Ativos_Dominantes": lideres_str
+        "OI_Call": oi_c, "OI_Put": oi_p, "Vol_Call": vol_c, "Vol_Put": vol_p,
+        "Net_GEX": net_g, "Net_DEX": net_d, "Ativos_Dominantes": lideres_str
     })
 
 df_tabela_acum = pd.DataFrame(linhas_acum)
@@ -398,30 +448,17 @@ if not df_tabela_acum.empty:
             "OI_Call", "OI_Put", "Vol_Call", "Vol_Put",
             "Net_GEX", "GEX_Acumulado", "Net_DEX", "Ativos_Dominantes"
         ]].style.format({
-            "Nivel_IBOV": "{:,.0f} pts",
-            "Nivel_WIN_Est": "{:,.0f} pts",
-            "OI_Call": "{:,.0f}",
-            "OI_Put": "{:,.0f}",
-            "Vol_Call": "{:,.0f}",
-            "Vol_Put": "{:,.0f}",
-            "Net_GEX": "R$ {:+.2f} M",
-            "GEX_Acumulado": "R$ {:+.2f} M",
+            "Nivel_IBOV": "{:,.0f} pts", "Nivel_WIN_Est": "{:,.0f} pts",
+            "OI_Call": "{:,.0f}", "OI_Put": "{:,.0f}",
+            "Vol_Call": "{:,.0f}", "Vol_Put": "{:,.0f}",
+            "Net_GEX": "R$ {:+.2f} M", "GEX_Acumulado": "R$ {:+.2f} M",
             "Net_DEX": "R$ {:+.2f} M"
         }),
-        use_container_width=True,
-        hide_index=True,
-        height=460
+        use_container_width=True, hide_index=True, height=460
     )
-
 st.write("")
 st.markdown("### 📟 GERADORES SIMULTANEOS PARA O PROFIT PRO (IBOV À VISTA + MINI INDICE WIN)")
 st.caption("Ambos os indicadores usam exatamente os mesmos calculos do dia, mas cada um ja sai calibrado na sua propria escala de preco.")
-
-win_atual_input = st.number_input(
-    "Informe a Cotacao Atual do WIN / IND para calibrar o indicador da direita:",
-    min_value=50000, max_value=300000, value=167600, step=50,
-    key="num_win_duplo"
-)
 
 regime_str = "LONG GAMMA (REJEICAO)" if net_gex >= 0 else "SHORT GAMMA (ACELERACAO)"
 
@@ -458,15 +495,6 @@ acima_9 = filtrar_sem_sobreposicao(acima_cand, min_dist=180)
 abaixo_9 = filtrar_sem_sobreposicao(abaixo_cand, min_dist=180)
 grade_18_niveis = pd.concat([acima_9, abaixo_9]).sort_values("Nivel_Real", ascending=False)
 max_forca = max(grade_18_niveis["Forca_Total"].max(), 0.001) if not grade_18_niveis.empty else 1.0
-
-def formatar_valor_fin(val_milhoes):
-    val_reais = val_milhoes * 1e6
-    if abs(val_reais) >= 1e6:
-        return f"{val_milhoes:+.2f}M".replace(".", ",")
-    elif abs(val_reais) >= 1e3:
-        return f"{val_reais / 1e3:+.1f}K".replace(".", ",")
-    else:
-        return f"{val_reais:+.0f}"
 
 def montar_codigo_ntsl(fator_mult, tag_ativo, modo_simplificado=False):
     linhas_str = ""
