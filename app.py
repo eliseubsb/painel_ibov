@@ -468,7 +468,7 @@ def formatar_valor_fin(val_milhoes):
     else:
         return f"{val_reais:+.0f}"
 
-def montar_codigo_ntsl(fator_mult, tag_ativo):
+def montar_codigo_ntsl(fator_mult, tag_ativo, modo_simplificado=False):
     linhas_str = ""
     for _, row_p in grade_18_niveis.iterrows():
         nivel_pt = int(round(row_p["Nivel_Real"] * fator_mult))
@@ -477,28 +477,45 @@ def montar_codigo_ntsl(fator_mult, tag_ativo):
         vp_k = int(round(row_p["Vol_Pos"] / 1000.0))
         vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
 
-        if abs(nivel_pt - int(round(cw_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "TETO FORTE (Rejeicao)", "clLime"
-        elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "PISO FORTE (Suporte)", "clRed"
-        elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "PONTO DE VIRADA", "clAqua"
-        elif gex_v >= 0:
-            tag, cor_ntsl = "FREIO (Travado)", "clFuchsia"
-        else:
-            tag, cor_ntsl = "ACELERADOR (Volatil)", "clYellow"
-
         espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
         estilo = 0 if espessura >= 3 else 1
+        gex_fmt = formatar_valor_fin(gex_v)
+        dex_fmt = formatar_valor_fin(dex_v)
 
-        forca_fmt = formatar_valor_fin(gex_v)
-        direcao = "COMPRA" if dex_v >= 0 else "VENDA"
-        rotulo = f"{tag} | Forca: {forca_fmt} | Pressao: {direcao} | {vp_k}k Compra x {vn_k}k Venda"
+        if modo_simplificado:
+            if abs(nivel_pt - int(round(cw_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "TETO FORTE (Rejeicao)", "clLime"
+            elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "PISO FORTE (Suporte)", "clRed"
+            elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "PONTO DE VIRADA", "clAqua"
+            elif gex_v >= 0:
+                tag, cor_ntsl = "FREIO (Travado)", "clFuchsia"
+            else:
+                tag, cor_ntsl = "ACELERADOR (Volatil)", "clYellow"
+
+            direcao = "COMPRA" if dex_v >= 0 else "VENDA"
+            rotulo = f"{tag} | Forca: {gex_fmt} | Pressao: {direcao} | {vp_k}k Compra x {vn_k}k Venda"
+        else:
+            if abs(nivel_pt - int(round(cw_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "CALL WALL", "clLime"
+            elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "PUT WALL", "clRed"
+            elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
+                tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+            elif gex_v >= 0:
+                tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+            else:
+                tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+
+            rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
+
         linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
 
     p_spot = int(round(ibov_ref * fator_mult))
     return f"""// =========================================================================
-// INDICADOR SIMPLIFICADO {tag_ativo} - REGIOES DE PRECO (PROFIT PRO)
+// TERMINAL GAMMA {tag_ativo} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
+// Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
   linesDrawn : boolean;
@@ -514,9 +531,8 @@ begin
   end;
 end;"""
 
-
-codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV")
-codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN")
+codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV", modo_simplificado=False)
+codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN", modo_simplificado=True)
 
 col_gen1, col_gen2 = st.columns(2)
 
