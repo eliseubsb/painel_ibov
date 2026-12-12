@@ -234,9 +234,6 @@ def carregar_dados(taxa_selic, arquivo_upload=None):
                         "Vanna_OI": oi * fator_v, "Vanna_Vol": vol_dia * fator_v
                     })
     return pd.DataFrame(registros), ibov_auto, "Sintetico + Live"
-st.sidebar.header("📂 Dados Oficiais da B3")
-arq_b3_zip = st.sidebar.file_uploader("Subir COTAHIST_D...ZIP da B3:", type=["zip"], key="up_b3_ibov")
-
 st.sidebar.header("🇧🇷 Filtros IBOV / WIN")
 setores_disp = ["Commodities", "Bancos", "Energia/Ind", "ETF Indice"]
 setores_sel = st.sidebar.multiselect("Motores do IBOV:", setores_disp, default=setores_disp)
@@ -246,6 +243,9 @@ ativos = st.sidebar.multiselect("Ativos:", ativos_validos, default=ativos_valido
 selic = st.sidebar.slider("Selic (% a.a.):", 8.0, 16.0, 12.25, 0.25) / 100.0
 if st.sidebar.button("Atualizar Cotacoes"):
     st.cache_data.clear()
+
+with st.expander("📂 Subir Arquivo Oficial da B3 (COTAHIST_D...ZIP) — Opcional para Dados Reais do Pregao", expanded=False):
+    arq_b3_zip = st.file_uploader("Arraste ou selecione o arquivo .ZIP baixado do site da B3:", type=["zip"], key="up_b3_topo")
 
 df_raw, ibov_auto, fonte_txt = carregar_dados(selic, arq_b3_zip)
 
@@ -338,53 +338,87 @@ y_vals = [f"{p:,}".replace(",", ".") for p in grp.index]
 spot_idx = int(np.abs(grp.index - ibov_ref).argmin())
 spot_txt = f"IBOV: {int(ibov_ref):,}".replace(",", ".")
 
+txt_dex = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["DEX_OI"]]
+txt_gex = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["GEX_OI"]]
+txt_van = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["Vanna_OI"]]
+
+max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 1.45
+max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 1.45
+max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 1.48
+
 layout_triplo = dict(
     paper_bgcolor="#090C10", plot_bgcolor="#0D1117",
-    font=dict(color="#F8FAFC", size=13),
-    barmode="overlay", showlegend=False, height=560,
-    xaxis=dict(gridcolor="#1C2128", zerolinecolor="#475569", tickfont=dict(size=12, color="#CBD5E1")),
-    yaxis=dict(gridcolor="#1C2128", type="category", tickfont=dict(size=13, color="#FFFFFF")),
-    margin=dict(l=75, r=15, t=45, b=25)
+    font=dict(color="#F8FAFC", size=12),
+    barmode="overlay", showlegend=False, height=580,
+    yaxis=dict(gridcolor="#1C2128", type="category", tickfont=dict(size=12, color="#FFFFFF")),
+    margin=dict(l=72, r=32, t=45, b=25)
 )
 
 col_d, col_g, col_v = st.columns(3)
 
 with col_d:
     fig_d = go.Figure()
-    fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 145, 0, 0.25)" for v in grp["DEX_OI"]]))
+    fig_d.add_trace(go.Bar(
+        y=y_vals, x=grp["DEX_OI"], orientation="h",
+        marker_color=["rgba(0, 230, 118, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["DEX_OI"]],
+        text=txt_dex, textposition="outside", cliponaxis=False,
+        textfont=dict(size=11, color="#FFFFFF")
+    ))
     fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF9100" for v in grp["DEX_Vol"]], width=0.45))
-    fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
-    fig_d.update_layout(title=dict(text="DELTA FLOW (DEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_d.update_layout(title=dict(text="DELTA FLOW (DEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_d, max_d], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_d, use_container_width=True)
 
 with col_g:
     fig_g = go.Figure()
-    fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_OI"], orientation="h", marker_color=["rgba(170, 0, 255, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["GEX_OI"]]))
+    fig_g.add_trace(go.Bar(
+        y=y_vals, x=grp["GEX_OI"], orientation="h",
+        marker_color=["rgba(170, 0, 255, 0.30)" if v >= 0 else "rgba(255, 145, 0, 0.30)" for v in grp["GEX_OI"]],
+        text=txt_gex, textposition="outside", cliponaxis=False,
+        textfont=dict(size=11, color="#FFFFFF")
+    ))
     fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_Vol"], orientation="h", marker_color=["#AA00FF" if v >= 0 else "#FF9100" for v in grp["GEX_Vol"]], width=0.45))
-    fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
-    fig_g.update_layout(title=dict(text="EXPOSICAO GAMA (GEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_g.update_layout(title=dict(text="EXPOSICAO GAMA (GEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_g, max_g], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_g, use_container_width=True)
 
 with col_v:
     fig_v = go.Figure()
-    fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 23, 68, 0.25)" for v in grp["Vanna_OI"]]))
+    fig_v.add_trace(go.Bar(
+        y=y_vals, x=grp["Vanna_OI"], orientation="h",
+        marker_color=["rgba(0, 230, 118, 0.28)" if v >= 0 else "rgba(255, 23, 68, 0.28)" for v in grp["Vanna_OI"]],
+        text=txt_van, textposition="outside", cliponaxis=False,
+        textfont=dict(size=11, color="#FFFFFF")
+    ))
     fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF1744" for v in grp["Vanna_Vol"]], width=0.45))
-    fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=12))
-    fig_v.update_layout(title=dict(text="VANNA (dDelta/dVol) • OI + Vol", font=dict(size=14, color="#FFFFFF")), **layout_triplo)
+    fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_v.update_layout(title=dict(text="VANNA (dDelta/dVol) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_v, max_v], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_v, use_container_width=True)
 
+l_ib1, l_ib2, l_ib3 = st.columns(3)
+with l_ib1:
+    st.markdown("""<div style="background-color:#11161D; border:1px solid #00E676; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
+    <b style="color:#00E676;">▲ DELTA FLOW (DEX) — Direcao do Hedge</b><br>
+    • <b>Verde (+ Direita):</b> Bancos precisam comprar indice/acoes para cobrir posicao (sustenta alta).<br>
+    • <b>Laranja (- Esquerda):</b> Bancos precisam vender indice/acoes (pressiona queda).<br>
+    • <b>Barra Solida:</b> Fluxo do pregao atual. <b>Translucida:</b> Estoque OI.
+    </div>""", unsafe_allow_html=True)
+with l_ib2:
+    st.markdown("""<div style="background-color:#11161D; border:1px solid #AA00FF; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
+    <b style="color:#D500F9;">● EXPOSICAO GAMA (GEX) — Volatilidade</b><br>
+    • <b>Roxo (+ Direita):</b> <i>Long Gamma</i> — dealers vendem na maxima e compram na minima, travando o WIN.<br>
+    • <b>Laranja (- Esquerda):</b> <i>Short Gamma</i> — dealers operam a favor do rompimento, acelerando quedas.<br>
+    • <b>Linha Azul:</b> Spot IBOV atual.
+    </div>""", unsafe_allow_html=True)
+with l_ib3:
+    st.markdown("""<div style="background-color:#11161D; border:1px solid #FFD600; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
+    <b style="color:#FFD600;">⚡ VANNA — Efeito da Volatilidade (IV)</b><br>
+    • <b>Verde (+ Direita):</b> Se o medo/IV cair, dealers recompram acoes/WIN (ralis de alivio).<br>
+    • <b>Vermelho (- Esquerda):</b> Se o medo/IV subir forte, dealers vendem WIN acelerando a queda.
+    </div>""", unsafe_allow_html=True)
 st.write("")
 st.markdown("### 🏦 MATRIZ ACUMULADA POR NIVEL DO IBOV / WIN (SOMA DE TODOS OS ATIVOS)")
 st.caption("Soma e acumula OI, Volume, GEX e DEX de todas as blue chips e BOVA11 em cada regiao de pontuacao do indice.")
-
-st.markdown("""
-<div style="background-color:#11161D; border:1px solid #232A34; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.83rem;">
-<b style="color:#00E5FF;">📖 LEITURA RAPIDA DOS NIVEIS ACUMULADOS:</b> &nbsp;
-<b>🔵 Muro Passivo:</b> Trava / Rejeicao (retorna ao meio) &nbsp;|&nbsp;
-<b>🟢/🔴 Abertura Nova:</b> Impulso / Rompimento (segue o fluxo) &nbsp;|&nbsp;
-<b>🟡 Realizacao:</b> Exaustao no alvo (realizar parciais)
-</div>
-""", unsafe_allow_html=True)
 
 col_cfg1, col_cfg2 = st.columns(2)
 with col_cfg1:
@@ -456,6 +490,40 @@ if not df_tabela_acum.empty:
         }),
         use_container_width=True, hide_index=True, height=460
     )
+
+st.markdown(f"""
+<div style="background-color:#11161D; border:1px solid #232A34; border-radius:8px; padding:14px 18px; margin-top:10px; font-size:0.84rem; line-height:1.55;">
+<b style="color:#00E5FF; font-size:0.95rem;">📖 O QUE ACONTECE QUANDO O IBOV / WIN CHEGA EM CADA REGIAO DA TABELA ACIMA:</b><br><br>
+<table style="width:100%; border-collapse:collapse; color:#E2E8F0;">
+  <tr style="border-bottom:1px solid #232A34; text-align:left; color:#8B949E;">
+    <th style="padding:7px; width:24%;">Regiao / Status na Tabela</th>
+    <th style="padding:7px; width:40%;">O que Acontece nos Bastidores (Institucionais)</th>
+    <th style="padding:7px; width:36%;">Possivel Acao ao Tocar o Nivel</th>
+  </tr>
+  <tr style="border-bottom:1px solid #1C2128;">
+    <td style="padding:7px;"><b>🔵 Muro Passivo (Defesa)</b><br><span style="color:#58A6FF; font-size:0.78rem;">OI muito alto + Volume baixo</span></td>
+    <td style="padding:7px;">Grande estoque de opcoes antigas sem giro novo. Os <i>Market Makers</i> defendem a faixa vendendo na resistencia e comprando no suporte.</td>
+    <td style="padding:7px;"><b>Rejeicao / Volta ao Meio:</b> Alta chance de segurar o preco e devolver o movimento. Excelente ponto para <b>operacoes de reversao</b>.</td>
+  </tr>
+  <tr style="border-bottom:1px solid #1C2128;">
+    <td style="padding:7px;"><b>🟢 Abertura Call (Alta)</b><br><span style="color:#3FB950; font-size:0.78rem;">Volume novo forte na compra</span></td>
+    <td style="padding:7px;">Players entrando agora apostando na alta. Os bancos precisam comprar WIN/acoes para cobrir o risco (<i>Delta Hedge</i>).</td>
+    <td style="padding:7px;"><b>Rompimento e Impulso:</b> Se superar o nivel com candle forte, tende a acelerar rumo ao <b>Call Wall ({cw_pts:,} pts)</b>. Evite vender contra.</td>
+  </tr>
+  <tr style="border-bottom:1px solid #1C2128;">
+    <td style="padding:7px;"><b>🔴 Abertura Put (Baixa)</b><br><span style="color:#F85149; font-size:0.78rem;">Volume novo forte na venda</span></td>
+    <td style="padding:7px;">Fundos montando protecao ou aposta na queda. Os dealers vendem indice futuro para equilibrar o livro, empurrando o WIN para baixo.</td>
+    <td style="padding:7px;"><b>Aceleracao Vendedora:</b> Perder o suporte com fluxo vendedor abre espaco rapido ate o <b>Put Wall ({pw_pts:,} pts)</b>.</td>
+  </tr>
+  <tr>
+    <td style="padding:7px;"><b>🟡 Realizacao / Giro</b><br><span style="color:#FFD600; font-size:0.78rem;">Niveis extremos (&gt; 2% do Spot)</span></td>
+    <td style="padding:7px;">Quem comprou opcoes antes esta encerrando no alvo para embolsar lucro, fazendo os bancos desmontarem o hedge contrario.</td>
+    <td style="padding:7px;"><b>Exaustao no Alvo:</b> Ponto ideal para <b>realizar parciais ou zerar trades a favor da tendencia</b> e aguardar confirmacao.</td>
+  </tr>
+</table>
+</div>
+""".replace(",", "."), unsafe_allow_html=True)
+
 st.write("")
 st.markdown("### 📟 GERADORES SIMULTANEOS PARA O PROFIT PRO (IBOV À VISTA + MINI INDICE WIN)")
 st.caption("Ambos os indicadores usam exatamente os mesmos calculos do dia, mas cada um ja sai calibrado na sua propria escala de preco.")
@@ -529,59 +597,50 @@ def montar_codigo_ntsl(fator_mult, tag_ativo, modo_simplificado=False):
                 tag, cor_ntsl = "CALL WALL", "clLime"
             elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
                 tag, cor_ntsl = "PUT WALL", "clRed"
-            elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
-                tag, cor_ntsl = "GAMMA FLIP", "clAqua"
-            elif gex_v >= 0:
-                tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
-            else:
-                tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
-
-            rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
-
-        linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
-
-    p_spot = int(round(ibov_ref * fator_mult))
-    return f"""// =========================================================================
+elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
+tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+elif gex_v >= 0:
+tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+else:
+tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
+linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
+p_spot = int(round(ibov_ref * fator_mult))
+return f"""// =========================================================================
 // TERMINAL GAMMA {tag_ativo} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
 // Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
-  linesDrawn : boolean;
-
+linesDrawn : boolean;
 begin
-  Plot({p_spot}.0);
-  SetPlotColor(1, clAqua);
-  SetPlotWidth(1, 2);
-
-  if (not linesDrawn) then
-  begin
+Plot({p_spot}.0);
+SetPlotColor(1, clAqua);
+SetPlotWidth(1, 2);
+if (not linesDrawn) then
+begin
 {linhas_str}    linesDrawn := true;
-  end;
+end;
 end;"""
-
 codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV", modo_simplificado=False)
 codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN", modo_simplificado=True)
-
 col_gen1, col_gen2 = st.columns(2)
-
 with col_gen1:
-    st.markdown("#### 🇧🇷 1. Indicador IBOV (Gráfico À Vista)")
-    st.download_button(
-        label="📥 Baixar Indicador IBOV (.txt)",
-        data=codigo_ibov_ntsl,
-        file_name="Indicador_IBOV_Profit.txt",
-        mime="text/plain",
-        key="dl_ibov"
-    )
-    st.code(codigo_ibov_ntsl, language="text")
-
+st.markdown("#### 🇧🇷 1. Indicador IBOV (Gráfico À Vista)")
+st.download_button(
+label="📥 Baixar Indicador IBOV (.txt)",
+data=codigo_ibov_ntsl,
+file_name="Indicador_IBOV_Profit.txt",
+mime="text/plain",
+key="dl_ibov"
+)
+st.code(codigo_ibov_ntsl, language="text")
 with col_gen2:
-    st.markdown("#### ⚡ 2. Indicador WIN / IND (Mini Índice Futuro)")
-    st.download_button(
-        label="📥 Baixar Indicador WIN (.txt)",
-        data=codigo_win_ntsl,
-        file_name="Indicador_WIN_Profit.txt",
-        mime="text/plain",
-        key="dl_win"
-    )
-    st.code(codigo_win_ntsl, language="text")
+st.markdown("#### ⚡ 2. Indicador WIN / IND (Mini Índice Futuro)")
+st.download_button(
+label="📥 Baixar Indicador WIN (.txt)",
+data=codigo_win_ntsl,
+file_name="Indicador_WIN_Profit.txt",
+mime="text/plain",
+key="dl_win"
+)
+st.code(codigo_win_ntsl, language="text")
