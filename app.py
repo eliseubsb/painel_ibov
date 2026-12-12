@@ -338,60 +338,64 @@ y_vals = [f"{p:,}".replace(",", ".") for p in grp.index]
 spot_idx = int(np.abs(grp.index - ibov_ref).argmin())
 spot_txt = f"IBOV: {int(ibov_ref):,}".replace(",", ".")
 
-txt_dex = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["DEX_OI"]]
-txt_gex = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["GEX_OI"]]
-txt_van = [f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K" for v in grp["Vanna_OI"]]
+def fmt_barra(v):
+    return f"{v:+.2f}M" if abs(v) >= 0.1 else f"{v*1000:+.0f}K"
 
-max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 1.45
-max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 1.45
-max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 1.48
+txt_dex = [fmt_barra(v) for v in grp["DEX_OI"]]
+txt_gex = [fmt_barra(v) for v in grp["GEX_OI"]]
+txt_van = [fmt_barra(v) for v in grp["Vanna_OI"]]
+
+# Garante margem ampla (1.65x) sobre o maior pico (OI ou Vol) para nenhum numero cortar
+max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 1.65
+max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 1.65
+max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 1.68
 
 layout_triplo = dict(
     paper_bgcolor="#090C10", plot_bgcolor="#0D1117",
     font=dict(color="#F8FAFC", size=12),
     barmode="overlay", showlegend=False, height=580,
     yaxis=dict(gridcolor="#1C2128", type="category", tickfont=dict(size=12, color="#FFFFFF")),
-    margin=dict(l=72, r=32, t=45, b=25)
+    margin=dict(l=72, r=42, t=45, b=25)
 )
 
 col_d, col_g, col_v = st.columns(3)
 
 with col_d:
     fig_d = go.Figure()
+    fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF9100" for v in grp["DEX_Vol"]], width=0.45))
     fig_d.add_trace(go.Bar(
         y=y_vals, x=grp["DEX_OI"], orientation="h",
-        marker_color=["rgba(0, 230, 118, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["DEX_OI"]],
+        marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 145, 0, 0.25)" for v in grp["DEX_OI"]],
         text=txt_dex, textposition="outside", cliponaxis=False,
         textfont=dict(size=11, color="#FFFFFF")
     ))
-    fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF9100" for v in grp["DEX_Vol"]], width=0.45))
-    fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
     fig_d.update_layout(title=dict(text="DELTA FLOW (DEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_d, max_d], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_d, use_container_width=True)
 
 with col_g:
     fig_g = go.Figure()
+    fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_Vol"], orientation="h", marker_color=["#AA00FF" if v >= 0 else "#FF9100" for v in grp["GEX_Vol"]], width=0.45))
     fig_g.add_trace(go.Bar(
         y=y_vals, x=grp["GEX_OI"], orientation="h",
-        marker_color=["rgba(170, 0, 255, 0.30)" if v >= 0 else "rgba(255, 145, 0, 0.30)" for v in grp["GEX_OI"]],
+        marker_color=["rgba(170, 0, 255, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["GEX_OI"]],
         text=txt_gex, textposition="outside", cliponaxis=False,
         textfont=dict(size=11, color="#FFFFFF")
     ))
-    fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_Vol"], orientation="h", marker_color=["#AA00FF" if v >= 0 else "#FF9100" for v in grp["GEX_Vol"]], width=0.45))
-    fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
     fig_g.update_layout(title=dict(text="EXPOSICAO GAMA (GEX) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_g, max_g], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_g, use_container_width=True)
 
 with col_v:
     fig_v = go.Figure()
+    fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF1744" for v in grp["Vanna_Vol"]], width=0.45))
     fig_v.add_trace(go.Bar(
         y=y_vals, x=grp["Vanna_OI"], orientation="h",
-        marker_color=["rgba(0, 230, 118, 0.28)" if v >= 0 else "rgba(255, 23, 68, 0.28)" for v in grp["Vanna_OI"]],
+        marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 23, 68, 0.25)" for v in grp["Vanna_OI"]],
         text=txt_van, textposition="outside", cliponaxis=False,
         textfont=dict(size=11, color="#FFFFFF")
     ))
-    fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF1744" for v in grp["Vanna_Vol"]], width=0.45))
-    fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_font=dict(color="#00E5FF", size=11))
+    fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
     fig_v.update_layout(title=dict(text="VANNA (dDelta/dVol) • OI + Vol", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_v, max_v], gridcolor="#1C2128", zerolinecolor="#475569"), **layout_triplo)
     st.plotly_chart(fig_v, use_container_width=True)
 
@@ -399,23 +403,25 @@ l_ib1, l_ib2, l_ib3 = st.columns(3)
 with l_ib1:
     st.markdown("""<div style="background-color:#11161D; border:1px solid #00E676; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
     <b style="color:#00E676;">▲ DELTA FLOW (DEX) — Direcao do Hedge</b><br>
-    • <b>Verde (+ Direita):</b> Bancos precisam comprar indice/acoes para cobrir posicao (sustenta alta).<br>
-    • <b>Laranja (- Esquerda):</b> Bancos precisam vender indice/acoes (pressiona queda).<br>
-    • <b>Barra Solida:</b> Fluxo do pregao atual. <b>Translucida:</b> Estoque OI.
+    • <b>Barra Clara (Fina):</b> <b>Volume do Pregao</b> (fluxo negociado hoje).<br>
+    • <b>Barra Escura (Larga):</b> <b>Estoque OI</b> (contratos acumulados).<br>
+    • <b>Verde (+ Direita):</b> Compra de indice/acoes. <b>Laranja (- Esquerda):</b> Venda.
     </div>""", unsafe_allow_html=True)
 with l_ib2:
     st.markdown("""<div style="background-color:#11161D; border:1px solid #AA00FF; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
     <b style="color:#D500F9;">● EXPOSICAO GAMA (GEX) — Volatilidade</b><br>
-    • <b>Roxo (+ Direita):</b> <i>Long Gamma</i> — dealers vendem na maxima e compram na minima, travando o WIN.<br>
-    • <b>Laranja (- Esquerda):</b> <i>Short Gamma</i> — dealers operam a favor do rompimento, acelerando quedas.<br>
-    • <b>Linha Azul:</b> Spot IBOV atual.
+    • <b>Barra Clara (Fina):</b> Volume do dia. <b>Barra Escura (Larga):</b> Estoque OI.<br>
+    • <b>Roxo (+ Direita):</b> <i>Long Gamma</i> (dealers travam o mercado na faixa).<br>
+    • <b>Laranja (- Esquerda):</b> <i>Short Gamma</i> (dealers aceleram rompimentos).
     </div>""", unsafe_allow_html=True)
 with l_ib3:
     st.markdown("""<div style="background-color:#11161D; border:1px solid #FFD600; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
     <b style="color:#FFD600;">⚡ VANNA — Efeito da Volatilidade (IV)</b><br>
-    • <b>Verde (+ Direita):</b> Se o medo/IV cair, dealers recompram acoes/WIN (ralis de alivio).<br>
-    • <b>Vermelho (- Esquerda):</b> Se o medo/IV subir forte, dealers vendem WIN acelerando a queda.
+    • <b>Barra Clara (Fina):</b> Volume do dia. <b>Barra Escura (Larga):</b> Estoque OI.<br>
+    • <b>Verde (+ Direita):</b> Queda da IV gera recompra de WIN (alta).<br>
+    • <b>Vermelho (- Esquerda):</b> Alta da IV gera venda de WIN (queda).
     </div>""", unsafe_allow_html=True)
+
 st.write("")
 st.markdown("### 🏦 MATRIZ ACUMULADA POR NIVEL DO IBOV / WIN (SOMA DE TODOS OS ATIVOS)")
 st.caption("Soma e acumula OI, Volume, GEX e DEX de todas as blue chips e BOVA11 em cada regiao de pontuacao do indice.")
