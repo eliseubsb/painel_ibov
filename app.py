@@ -314,69 +314,101 @@ with col_v:
     st.plotly_chart(fig_v, use_container_width=True)
 
 st.write("")
-st.markdown("### 🏦 MATRIZ DETALHADA POR ATIVO E SETOR DO IBOV (+ PONTOS EXATOS & FLUXO)")
+st.markdown("### 🏦 MATRIZ ACUMULADA POR NIVEL DO IBOV / WIN (SOMA DE TODOS OS ATIVOS)")
+st.caption("Soma e acumula OI, Volume, GEX e DEX de todas as blue chips e BOVA11 em cada regiao de pontuacao do indice.")
 
-df_mat = df.copy()
-df_mat["Strike_Exato_R$"] = (df_mat["Spot"] * (1 + df_mat["Faixa_Spot_%"] / 100.0)).round(2)
+# Guia Rapido de Leitura
+st.markdown("""
+<div style="background-color:#11161D; border:1px solid #232A34; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.83rem;">
+<b style="color:#00E5FF;">📖 LEITURA RAPIDA DOS NIVEIS ACUMULADOS:</b> &nbsp;
+<b>🔵 Muro Passivo:</b> Trava / Rejeicao (retorna ao meio) &nbsp;|&nbsp;
+<b>🟢/🔴 Abertura Nova:</b> Impulso / Rompimento (segue o fluxo) &nbsp;|&nbsp;
+<b>🟡 Realizacao:</b> Exaustao no alvo (realizar parciais)
+</div>
+""", unsafe_allow_html=True)
 
-linhas_matriz = list()
-for ativo_nome in sorted(df_mat["Ativo"].unique()):
-    sub = df_mat[df_mat["Ativo"] == ativo_nome]
-    spot_a = float(sub["Spot"].iloc[0])
-    setor_a = sub["Setor"].iloc[0]
+df_niv = df.copy()
+df_niv["Strike_Exato_R$"] = (df_niv["Spot"] * (1 + df_niv["Faixa_Spot_%"] / 100.0)).round(2)
+df_niv["Pontos_IBOV_Exato"] = ibov_ref * (df_niv["Strike_Exato_R$"] / df_niv["Spot"])
 
-    sub_c = sub[sub["Tipo"] == "Call"]
-    sub_p = sub[sub["Tipo"] == "Put"]
+# Agrupa em faixas de 250 pontos do IBOV para acumular todas as acoes nos niveis correspondentes
+df_niv["Nivel_IBOV"] = (df_niv["Pontos_IBOV_Exato"] / 250.0).round(0).astype(int) * 250
+df_niv = df_niv[df_niv["Nivel_IBOV"].between(ibov_ref * 0.93, ibov_ref * 1.07)]
 
-    if not sub_c.empty:
-        grp_c = sub_c.groupby("Strike_Exato_R$")["GEX_OI"].sum()
-        call_r = float(grp_c.idxmax())
-        call_ibov = int(round(ibov_ref * (call_r / spot_a)))
-        oi_c = int(sub_c["OI"].sum())
-        vol_c = int(sub_c["Vol"].sum())
-    else:
-        call_r, call_ibov, oi_c, vol_c = spot_a, int(ibov_ref), 0, 0
+fator_win_tab = (win_atual / ibov_ref) if "win_atual" in locals() else 1.015
 
-    if not sub_p.empty:
-        grp_p = sub_p.groupby("Strike_Exato_R$")["GEX_OI"].sum()
-        put_r = float(grp_p.idxmin())
-        put_ibov = int(round(ibov_ref * (put_r / spot_a)))
-        oi_p = int(sub_p["OI"].sum())
-        vol_p = int(sub_p["Vol"].sum())
-    else:
-        put_r, put_ibov, oi_p, vol_p = spot_a, int(ibov_ref), 0, 0
+linhas_acum = list()
+for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
+    sub_n = df_niv[df_niv["Nivel_IBOV"] == nivel_pts]
+    sub_c = sub_n[sub_n["Tipo"] == "Call"]
+    sub_p = sub_n[sub_n["Tipo"] == "Put"]
+
+    oi_c = int(sub_c["OI"].sum())
+    oi_p = int(sub_p["OI"].sum())
+    vol_c = int(sub_c["Vol"].sum())
+    vol_p = int(sub_p["Vol"].sum())
+    net_g = float(sub_n["GEX_OI"].sum())
+    net_d = float(sub_n["DEX_OI"].sum())
+
+    # Identifica os 3 ativos com maior peso financeiro nesse nivel
+    top_3_ativos = (
+        sub_n.assign(Forca=sub_n["GEX_OI"].abs() + sub_n["DEX_OI"].abs())
+        .groupby("Ativo")["Forca"].sum()
+        .nlargest(3).index.tolist()
+    )
+    lideres_str = ", ".join(top_3_ativos)
 
     oi_tot = max(oi_c + oi_p, 1)
     vol_tot = vol_c + vol_p
     ratio_vo = vol_tot / oi_tot
+    dist_pct = abs((nivel_pts / ibov_ref) - 1.0) * 100.0
 
-    if ratio_vo > 0.85 and vol_c > vol_p:
-        status_at = "🟢 Abertura Call (Alta)"
-    elif ratio_vo > 0.85 and vol_p >= vol_c:
-        status_at = "🔴 Abertura Put (Baixa)"
+    if ratio_vo > 0.95 and dist_pct <= 2.0 and vol_c > vol_p:
+        status_n = "🟢 Abertura Call (Alta)"
+    elif ratio_vo > 0.95 and dist_pct <= 2.0 and vol_p >= vol_c:
+        status_n = "🔴 Abertura Put (Baixa)"
     elif ratio_vo <= 0.45:
-        status_at = "🔵 Muro Passivo (Defesa)"
+        status_n = "🔵 Muro Passivo (Defesa)"
     else:
-        status_at = "🟡 Realizacao / Giro"
+        status_n = "🟡 Realizacao / Giro"
 
-    linhas_matriz.append({
-        "Ativo": ativo_nome, "Setor": setor_a, "Spot": spot_a, "Status_Fluxo": status_at,
-        "Call_R$": call_r, "Call_IBOV": call_ibov, "Put_R$": put_r, "Put_IBOV": put_ibov,
-        "OI_Call": oi_c, "OI_Put": oi_p, "Vol_Call": vol_c, "Vol_Put": vol_p,
-        "Net_GEX": float(sub["GEX_OI"].sum()), "Net_DEX": float(sub["DEX_OI"].sum()),
-        "IV_Media": float(sub["IV_%"].mean())
+    linhas_acum.append({
+        "Nivel_IBOV": int(nivel_pts),
+        "Nivel_WIN_Est": int(round(nivel_pts * fator_win_tab)),
+        "Status_Fluxo": status_n,
+        "OI_Call": oi_c,
+        "OI_Put": oi_p,
+        "Vol_Call": vol_c,
+        "Vol_Put": vol_p,
+        "Net_GEX": net_g,
+        "Net_DEX": net_d,
+        "Ativos_Dominantes": lideres_str
     })
 
-tabela_ativos = pd.DataFrame(linhas_matriz)
+df_tabela_acum = pd.DataFrame(linhas_acum)
+df_tabela_acum["GEX_Acumulado"] = df_tabela_acum["Net_GEX"].cumsum()
+
 st.dataframe(
-    tabela_ativos.style.format({
-        "Spot": "R$ {:.2f}", "Call_R$": "R$ {:.2f}", "Call_IBOV": "{:,.0f} pts",
-        "Put_R$": "R$ {:.2f}", "Put_IBOV": "{:,.0f} pts", "OI_Call": "{:,.0f}",
-        "OI_Put": "{:,.0f}", "Vol_Call": "{:,.0f}", "Vol_Put": "{:,.0f}",
-        "Net_GEX": "R$ {:,.2f} M", "Net_DEX": "R$ {:,.2f} M", "IV_Media": "{:.1f}%"
+    df_tabela_acum[[
+        "Nivel_IBOV", "Nivel_WIN_Est", "Status_Fluxo",
+        "OI_Call", "OI_Put", "Vol_Call", "Vol_Put",
+        "Net_GEX", "GEX_Acumulado", "Net_DEX", "Ativos_Dominantes"
+    ]].style.format({
+        "Nivel_IBOV": "{:,.0f} pts",
+        "Nivel_WIN_Est": "{:,.0f} pts",
+        "OI_Call": "{:,.0f}",
+        "OI_Put": "{:,.0f}",
+        "Vol_Call": "{:,.0f}",
+        "Vol_Put": "{:,.0f}",
+        "Net_GEX": "R$ {:+.2f} M",
+        "GEX_Acumulado": "R$ {:+.2f} M",
+        "Net_DEX": "R$ {:+.2f} M"
     }),
-    use_container_width=True, hide_index=True
+    use_container_width=True,
+    hide_index=True,
+    height=460
 )
+
 
 st.write("")
 st.markdown("### 📟 GERADOR DE INDICADOR PARA O PROFIT PRO — IBOV / WIN (9 NIVEIS REAIS ACIMA + 9 ABAIXO)")
