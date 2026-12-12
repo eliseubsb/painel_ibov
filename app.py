@@ -478,28 +478,27 @@ def montar_codigo_ntsl(fator_mult, tag_ativo):
         vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
 
         if abs(nivel_pt - int(round(cw_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "CALL WALL", "clLime"
+            tag, cor_ntsl = "TETO FORTE (Rejeicao)", "clLime"
         elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "PUT WALL", "clRed"
+            tag, cor_ntsl = "PISO FORTE (Suporte)", "clRed"
         elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
-            tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+            tag, cor_ntsl = "PONTO DE VIRADA", "clAqua"
         elif gex_v >= 0:
-            tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+            tag, cor_ntsl = "FREIO (Travado)", "clFuchsia"
         else:
-            tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+            tag, cor_ntsl = "ACELERADOR (Volatil)", "clYellow"
 
         espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
         estilo = 0 if espessura >= 3 else 1
 
-        gex_fmt = formatar_valor_fin(gex_v)
-        dex_fmt = formatar_valor_fin(dex_v)
-        rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
+        forca_fmt = formatar_valor_fin(gex_v)
+        direcao = "COMPRA" if dex_v >= 0 else "VENDA"
+        rotulo = f"{tag} | Forca: {forca_fmt} | Pressao: {direcao} | {vp_k}k Compra x {vn_k}k Venda"
         linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
 
     p_spot = int(round(ibov_ref * fator_mult))
     return f"""// =========================================================================
-// TERMINAL GAMMA {tag_ativo} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
-// Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
+// INDICADOR SIMPLIFICADO {tag_ativo} - REGIOES DE PRECO (PROFIT PRO)
 // =========================================================================
 var
   linesDrawn : boolean;
@@ -514,6 +513,7 @@ begin
 {linhas_str}    linesDrawn := true;
   end;
 end;"""
+
 
 codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV")
 codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN")
