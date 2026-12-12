@@ -317,7 +317,6 @@ st.write("")
 st.markdown("### 🏦 MATRIZ ACUMULADA POR NIVEL DO IBOV / WIN (SOMA DE TODOS OS ATIVOS)")
 st.caption("Soma e acumula OI, Volume, GEX e DEX de todas as blue chips e BOVA11 em cada regiao de pontuacao do indice.")
 
-# Guia Rapido de Leitura
 st.markdown("""
 <div style="background-color:#11161D; border:1px solid #232A34; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:0.83rem;">
 <b style="color:#00E5FF;">📖 LEITURA RAPIDA DOS NIVEIS ACUMULADOS:</b> &nbsp;
@@ -327,6 +326,14 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
+col_cfg1, col_cfg2 = st.columns(2)
+with col_cfg1:
+    converter_win = st.checkbox("Converter pontos do IBOV para Mini Indice (WIN / IND)?", value=True)
+with col_cfg2:
+    win_atual = st.number_input("Cotacao Atual WIN / IND (para calibrar tabela e Profit):", min_value=50000, max_value=300000, value=167600, step=50)
+
+fator_win_tab = (win_atual / ibov_ref) if converter_win else 1.0
+
 df_niv = df.copy()
 df_niv["Strike_Exato_R$"] = (df_niv["Spot"] * (1 + df_niv["Faixa_Spot_%"] / 100.0)).round(2)
 df_niv["Pontos_IBOV_Exato"] = ibov_ref * (df_niv["Strike_Exato_R$"] / df_niv["Spot"])
@@ -334,8 +341,6 @@ df_niv["Pontos_IBOV_Exato"] = ibov_ref * (df_niv["Strike_Exato_R$"] / df_niv["Sp
 # Agrupa em faixas de 250 pontos do IBOV para acumular todas as acoes nos niveis correspondentes
 df_niv["Nivel_IBOV"] = (df_niv["Pontos_IBOV_Exato"] / 250.0).round(0).astype(int) * 250
 df_niv = df_niv[df_niv["Nivel_IBOV"].between(ibov_ref * 0.93, ibov_ref * 1.07)]
-
-fator_win_tab = (win_atual / ibov_ref) if "win_atual" in locals() else 1.015
 
 linhas_acum = list()
 for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
@@ -350,7 +355,6 @@ for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
     net_g = float(sub_n["GEX_OI"].sum())
     net_d = float(sub_n["DEX_OI"].sum())
 
-    # Identifica os 3 ativos com maior peso financeiro nesse nivel
     top_3_ativos = (
         sub_n.assign(Forca=sub_n["GEX_OI"].abs() + sub_n["DEX_OI"].abs())
         .groupby("Ativo")["Forca"].sum()
@@ -386,39 +390,32 @@ for nivel_pts in sorted(df_niv["Nivel_IBOV"].unique(), reverse=True):
     })
 
 df_tabela_acum = pd.DataFrame(linhas_acum)
-df_tabela_acum["GEX_Acumulado"] = df_tabela_acum["Net_GEX"].cumsum()
-
-st.dataframe(
-    df_tabela_acum[[
-        "Nivel_IBOV", "Nivel_WIN_Est", "Status_Fluxo",
-        "OI_Call", "OI_Put", "Vol_Call", "Vol_Put",
-        "Net_GEX", "GEX_Acumulado", "Net_DEX", "Ativos_Dominantes"
-    ]].style.format({
-        "Nivel_IBOV": "{:,.0f} pts",
-        "Nivel_WIN_Est": "{:,.0f} pts",
-        "OI_Call": "{:,.0f}",
-        "OI_Put": "{:,.0f}",
-        "Vol_Call": "{:,.0f}",
-        "Vol_Put": "{:,.0f}",
-        "Net_GEX": "R$ {:+.2f} M",
-        "GEX_Acumulado": "R$ {:+.2f} M",
-        "Net_DEX": "R$ {:+.2f} M"
-    }),
-    use_container_width=True,
-    hide_index=True,
-    height=460
-)
-
+if not df_tabela_acum.empty:
+    df_tabela_acum["GEX_Acumulado"] = df_tabela_acum["Net_GEX"].cumsum()
+    st.dataframe(
+        df_tabela_acum[[
+            "Nivel_IBOV", "Nivel_WIN_Est", "Status_Fluxo",
+            "OI_Call", "OI_Put", "Vol_Call", "Vol_Put",
+            "Net_GEX", "GEX_Acumulado", "Net_DEX", "Ativos_Dominantes"
+        ]].style.format({
+            "Nivel_IBOV": "{:,.0f} pts",
+            "Nivel_WIN_Est": "{:,.0f} pts",
+            "OI_Call": "{:,.0f}",
+            "OI_Put": "{:,.0f}",
+            "Vol_Call": "{:,.0f}",
+            "Vol_Put": "{:,.0f}",
+            "Net_GEX": "R$ {:+.2f} M",
+            "GEX_Acumulado": "R$ {:+.2f} M",
+            "Net_DEX": "R$ {:+.2f} M"
+        }),
+        use_container_width=True,
+        hide_index=True,
+        height=460
+    )
 
 st.write("")
 st.markdown("### 📟 GERADOR DE INDICADOR PARA O PROFIT PRO — IBOV / WIN (9 NIVEIS REAIS ACIMA + 9 ABAIXO)")
 
-col_p1, col_p2 = st.columns((1, 2))
-with col_p1:
-    converter_win = st.checkbox("Converter pontos do IBOV para Mini Indice (WIN / IND)?", value=True)
-    win_atual = st.number_input("Cotacao Atual WIN / IND:", min_value=50000, max_value=300000, value=167600, step=50)
-
-fator_conv = (win_atual / ibov_ref) if converter_win else 1.0
 prefixo_idx = "WIN" if converter_win else "IBOV"
 regime_str = "LONG GAMMA (REJEICAO)" if net_gex >= 0 else "SHORT GAMMA (ACELERACAO)"
 
@@ -459,17 +456,17 @@ max_forca = max(grade_18_niveis["Forca_Total"].max(), 0.001) if not grade_18_niv
 
 linhas_profit_ntsl = ""
 for _, row_p in grade_18_niveis.iterrows():
-    nivel_pt = int(round(row_p["Nivel_Real"] * fator_conv))
+    nivel_pt = int(round(row_p["Nivel_Real"] * fator_win_tab))
     gex_v = float(row_p["GEX_OI"])
     dex_v = float(row_p["DEX_OI"])
     vp_k = int(round(row_p["Vol_Pos"] / 1000.0))
     vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
 
-    if abs(nivel_pt - int(round(cw_pts * fator_conv))) <= 120:
+    if abs(nivel_pt - int(round(cw_pts * fator_win_tab))) <= 120:
         tag, cor_ntsl = "CALL WALL", "clLime"
-    elif abs(nivel_pt - int(round(pw_pts * fator_conv))) <= 120:
+    elif abs(nivel_pt - int(round(pw_pts * fator_win_tab))) <= 120:
         tag, cor_ntsl = "PUT WALL", "clRed"
-    elif abs(nivel_pt - int(round(gf_pts * fator_conv))) <= 120:
+    elif abs(nivel_pt - int(round(gf_pts * fator_win_tab))) <= 120:
         tag, cor_ntsl = "GAMMA FLIP", "clAqua"
     elif gex_v >= 0:
         tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
@@ -480,32 +477,26 @@ for _, row_p in grade_18_niveis.iterrows():
     estilo = 0 if espessura >= 3 else 1
     rotulo_completo = f"{nivel_pt} | {tag} | GEX:{gex_v:+.2f}M | DEX:{dex_v:+.2f}M | Vol:+{vp_k}k/-{vn_k}k"
     linhas_profit_ntsl += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo_completo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
-
-p_spot_plot = int(round(ibov_ref * fator_conv))
-
+p_spot_plot = int(round(ibov_ref * fator_win_tab))
 codigo_ntsl = f"""// =========================================================================
 // TERMINAL GAMMA {prefixo_idx} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
 // Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
-  linesDrawn : boolean;
-
+linesDrawn : boolean;
 begin
-  Plot({p_spot_plot}.0);
-  SetPlotColor(1, clAqua);
-  SetPlotWidth(1, 2);
-
-  if (not linesDrawn) then
-  begin
+Plot({p_spot_plot}.0);
+SetPlotColor(1, clAqua);
+SetPlotWidth(1, 2);
+if (not linesDrawn) then
+begin
 {linhas_profit_ntsl}    linesDrawn := true;
-  end;
+end;
 end;"""
-
-with col_p2:
-    st.code(codigo_ntsl, language="text")
-    st.download_button(
-        label="📥 Baixar Codigo Limpo IBOV / WIN para o Profit (.txt)",
-        data=codigo_ntsl,
-        file_name=f"Indicador_{prefixo_idx}_Profit.txt",
-        mime="text/plain"
-    )
+st.code(codigo_ntsl, language="text")
+st.download_button(
+label="📥 Baixar Codigo Limpo IBOV / WIN para o Profit (.txt)",
+data=codigo_ntsl,
+file_name=f"Indicador_{prefixo_idx}_Profit.txt",
+mime="text/plain"
+)
