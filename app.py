@@ -459,6 +459,15 @@ abaixo_9 = filtrar_sem_sobreposicao(abaixo_cand, min_dist=180)
 grade_18_niveis = pd.concat([acima_9, abaixo_9]).sort_values("Nivel_Real", ascending=False)
 max_forca = max(grade_18_niveis["Forca_Total"].max(), 0.001) if not grade_18_niveis.empty else 1.0
 
+def formatar_valor_fin(val_milhoes):
+    val_reais = val_milhoes * 1e6
+    if abs(val_reais) >= 1e6:
+        return f"{val_milhoes:+.2f}M".replace(".", ",")
+    elif abs(val_reais) >= 1e3:
+        return f"{val_reais / 1e3:+.1f}K".replace(".", ",")
+    else:
+        return f"{val_reais:+.0f}"
+
 def montar_codigo_ntsl(fator_mult, tag_ativo):
     linhas_str = ""
     for _, row_p in grade_18_niveis.iterrows():
@@ -481,12 +490,15 @@ def montar_codigo_ntsl(fator_mult, tag_ativo):
 
         espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
         estilo = 0 if espessura >= 3 else 1
-        rotulo = f"[{tag_ativo}] {nivel_pt} | {tag} | GEX:{gex_v:+.2f}M | DEX:{dex_v:+.2f}M | Vol:+{vp_k}k/-{vn_k}k"
+
+        gex_fmt = formatar_valor_fin(gex_v)
+        dex_fmt = formatar_valor_fin(dex_v)
+        rotulo = f"{tag} | GEX: {gex_fmt} | DEX: {dex_fmt} | Vol: +{vp_k}k / -{vn_k}k"
         linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
 
     p_spot = int(round(ibov_ref * fator_mult))
     return f"""// =========================================================================
-// TERMINAL GAMMA [{tag_ativo}] - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
+// TERMINAL GAMMA {tag_ativo} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
 // Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
