@@ -344,19 +344,23 @@ def fmt_val(v):
 def montar_anotacoes_fora(col_vol, col_oi, max_eixo):
     anotacoes = []
     for idx_y, (vv, vo) in enumerate(zip(grp[col_vol], grp[col_oi])):
-        # Encontra a extremidade mais longa entre Vol (barra clara) e OI (barra escura)
         ponta = vv if abs(vv) >= abs(vo) else vo
         lado_pos = ponta >= 0
-        # Coloca o fluxo negociado hoje (Vol) sempre na frente do acumulado (OI)
-        texto = f"<b>{fmt_val(vv)}</b> <span style='color:#94A3B8;'>({fmt_val(vo)})</span>"
-        offset_x = ponta + (max_eixo * 0.03) if lado_pos else ponta - (max_eixo * 0.03)
+        texto = f"<b>{fmt_val(vv)} <span style='color:#CBD5E1;'>({fmt_val(vo)})</span></b>"
+        offset_x = ponta + (max_eixo * 0.035) if lado_pos else ponta - (max_eixo * 0.035)
         anotacoes.append(dict(
             x=offset_x, y=idx_y, text=texto,
             xanchor="left" if lado_pos else "right",
             yanchor="middle", showarrow=False,
-            font=dict(size=10, color="#FFFFFF")
+            font=dict(size=13, color="#FFFFFF")
         ))
     return anotacoes
+
+# Amplia a escala horizontal (2.45x) para comportar a fonte maior (size=13) sem cortar
+max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 2.45
+max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 2.45
+max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 2.50
+
 
 # Amplia a escala horizontal (2.15x) para caber Vol + (OI) sempre fora das barras
 max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 2.15
