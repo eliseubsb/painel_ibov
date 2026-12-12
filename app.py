@@ -414,9 +414,15 @@ if not df_tabela_acum.empty:
     )
 
 st.write("")
-st.markdown("### 📟 GERADOR DE INDICADOR PARA O PROFIT PRO — IBOV / WIN (9 NIVEIS REAIS ACIMA + 9 ABAIXO)")
+st.markdown("### 📟 GERADORES SIMULTANEOS PARA O PROFIT PRO (IBOV À VISTA + MINI INDICE WIN)")
+st.caption("Ambos os indicadores usam exatamente os mesmos calculos do dia, mas cada um ja sai calibrado na sua propria escala de preco.")
 
-prefixo_idx = "WIN" if converter_win else "IBOV"
+win_atual_input = st.number_input(
+    "Informe a Cotacao Atual do WIN / IND para calibrar o indicador da direita:",
+    min_value=50000, max_value=300000, value=167600, step=50,
+    key="num_win_duplo"
+)
+
 regime_str = "LONG GAMMA (REJEICAO)" if net_gex >= 0 else "SHORT GAMMA (ACELERACAO)"
 
 df_tmp = df_raw[df_raw["Ativo"].isin(ativos)].copy()
@@ -450,53 +456,76 @@ abaixo_cand = df_export[df_export["Nivel_Real"] < spot_int].sort_values(["Nivel_
 
 acima_9 = filtrar_sem_sobreposicao(acima_cand, min_dist=180)
 abaixo_9 = filtrar_sem_sobreposicao(abaixo_cand, min_dist=180)
-
 grade_18_niveis = pd.concat([acima_9, abaixo_9]).sort_values("Nivel_Real", ascending=False)
 max_forca = max(grade_18_niveis["Forca_Total"].max(), 0.001) if not grade_18_niveis.empty else 1.0
 
-linhas_profit_ntsl = ""
-for _, row_p in grade_18_niveis.iterrows():
-    nivel_pt = int(round(row_p["Nivel_Real"] * fator_win_tab))
-    gex_v = float(row_p["GEX_OI"])
-    dex_v = float(row_p["DEX_OI"])
-    vp_k = int(round(row_p["Vol_Pos"] / 1000.0))
-    vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
+def montar_codigo_ntsl(fator_mult, tag_ativo):
+    linhas_str = ""
+    for _, row_p in grade_18_niveis.iterrows():
+        nivel_pt = int(round(row_p["Nivel_Real"] * fator_mult))
+        gex_v = float(row_p["GEX_OI"])
+        dex_v = float(row_p["DEX_OI"])
+        vp_k = int(round(row_p["Vol_Pos"] / 1000.0))
+        vn_k = int(round(abs(row_p["Vol_Neg"]) / 1000.0))
 
-    if abs(nivel_pt - int(round(cw_pts * fator_win_tab))) <= 120:
-        tag, cor_ntsl = "CALL WALL", "clLime"
-    elif abs(nivel_pt - int(round(pw_pts * fator_win_tab))) <= 120:
-        tag, cor_ntsl = "PUT WALL", "clRed"
-    elif abs(nivel_pt - int(round(gf_pts * fator_win_tab))) <= 120:
-        tag, cor_ntsl = "GAMMA FLIP", "clAqua"
-    elif gex_v >= 0:
-        tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
-    else:
-        tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
+        if abs(nivel_pt - int(round(cw_pts * fator_mult))) <= 120:
+            tag, cor_ntsl = "CALL WALL", "clLime"
+        elif abs(nivel_pt - int(round(pw_pts * fator_mult))) <= 120:
+            tag, cor_ntsl = "PUT WALL", "clRed"
+        elif abs(nivel_pt - int(round(gf_pts * fator_mult))) <= 120:
+            tag, cor_ntsl = "GAMMA FLIP", "clAqua"
+        elif gex_v >= 0:
+            tag, cor_ntsl = "LONG GEX (+)", "clFuchsia"
+        else:
+            tag, cor_ntsl = "SHORT GEX (-)", "clYellow"
 
-    espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
-    estilo = 0 if espessura >= 3 else 1
-    rotulo_completo = f"{nivel_pt} | {tag} | GEX:{gex_v:+.2f}M | DEX:{dex_v:+.2f}M | Vol:+{vp_k}k/-{vn_k}k"
-    linhas_profit_ntsl += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo_completo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
-p_spot_plot = int(round(ibov_ref * fator_win_tab))
-codigo_ntsl = f"""// =========================================================================
-// TERMINAL GAMMA {prefixo_idx} - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
+        espessura = int(np.clip(round((row_p["Forca_Total"] / max_forca) * 4), 1, 4))
+        estilo = 0 if espessura >= 3 else 1
+        rotulo = f"[{tag_ativo}] {nivel_pt} | {tag} | GEX:{gex_v:+.2f}M | DEX:{dex_v:+.2f}M | Vol:+{vp_k}k/-{vn_k}k"
+        linhas_str += f'    HorizontalLineCustom({nivel_pt}.0, {cor_ntsl}, {espessura}, {estilo}, "{rotulo}", 8, tpTopRight, 0, 0, 0, 900, 1900);\n'
+
+    p_spot = int(round(ibov_ref * fator_mult))
+    return f"""// =========================================================================
+// TERMINAL GAMMA [{tag_ativo}] - 9 NIVEIS REAIS ACIMA + 9 ABAIXO (PROFIT PRO)
 // Regime: {regime_str} | GEX Liq Total: R$ {net_gex:,.1f}M
 // =========================================================================
 var
-linesDrawn : boolean;
+  linesDrawn : boolean;
+
 begin
-Plot({p_spot_plot}.0);
-SetPlotColor(1, clAqua);
-SetPlotWidth(1, 2);
-if (not linesDrawn) then
-begin
-{linhas_profit_ntsl}    linesDrawn := true;
-end;
+  Plot({p_spot}.0);
+  SetPlotColor(1, clAqua);
+  SetPlotWidth(1, 2);
+
+  if (not linesDrawn) then
+  begin
+{linhas_str}    linesDrawn := true;
+  end;
 end;"""
-st.code(codigo_ntsl, language="text")
-st.download_button(
-label="📥 Baixar Codigo Limpo IBOV / WIN para o Profit (.txt)",
-data=codigo_ntsl,
-file_name=f"Indicador_{prefixo_idx}_Profit.txt",
-mime="text/plain"
-)
+
+codigo_ibov_ntsl = montar_codigo_ntsl(1.0, "IBOV")
+codigo_win_ntsl = montar_codigo_ntsl(win_atual_input / ibov_ref, "WIN")
+
+col_gen1, col_gen2 = st.columns(2)
+
+with col_gen1:
+    st.markdown("#### 🇧🇷 1. Indicador IBOV (Gráfico À Vista)")
+    st.download_button(
+        label="📥 Baixar Indicador IBOV (.txt)",
+        data=codigo_ibov_ntsl,
+        file_name="Indicador_IBOV_Profit.txt",
+        mime="text/plain",
+        key="dl_ibov"
+    )
+    st.code(codigo_ibov_ntsl, language="text")
+
+with col_gen2:
+    st.markdown("#### ⚡ 2. Indicador WIN / IND (Mini Índice Futuro)")
+    st.download_button(
+        label="📥 Baixar Indicador WIN (.txt)",
+        data=codigo_win_ntsl,
+        file_name="Indicador_WIN_Profit.txt",
+        mime="text/plain",
+        key="dl_win"
+    )
+    st.code(codigo_win_ntsl, language="text")
