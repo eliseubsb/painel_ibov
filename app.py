@@ -352,7 +352,7 @@ def montar_anotacoes_fora(col_vol, col_oi, max_eixo):
             x=offset_x, y=idx_y, text=texto,
             xanchor="left" if lado_pos else "right",
             yanchor="middle", showarrow=False,
-            font=dict(size=13, color="#FFFFFF")
+            font=dict(size=15, color="#FFFFFF")
         ))
     return anotacoes
 
