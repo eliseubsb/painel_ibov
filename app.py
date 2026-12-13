@@ -1,6 +1,7 @@
 import os
 import io
 import zipfile
+import requests
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -65,16 +66,41 @@ def calcular_gregas_completas(premio, S, K, T, r, tipo, iv_fallback):
     vanna = -pdf_d1 * (d2 / iv)
     return iv, delta, gamma, vanna
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=180)
 def buscar_cotacoes():
     spots = {}
+    token_brapi = st.secrets.get("BRAPI_TOKEN", "").strip()
+    base_brapi = "/".join(["https://brapi.dev", "api", "quote"])
+
+    if token_brapi:
+        for ticker in ATIVOS_IBOV.keys():
+            try:
+                r = requests.get(f"{base_brapi}/{ticker}?token={token_brapi}", timeout=5)
+                if r.status_code == 200:
+                    res = r.json().get("results", [])
+                    if res and float(res[0].get("regularMarketPrice") or 0) > 0:
+                        spots[ticker] = float(res[0]["regularMarketPrice"])
+            except Exception:
+                pass
+
     for ticker, cfg in ATIVOS_IBOV.items():
-        try:
-            hist = yf.Ticker(cfg["yf"]).history(period="1d")
-            spots[ticker] = float(hist["Close"].iloc[-1]) if not hist.empty else cfg["spot_fb"]
-        except Exception:
-            spots[ticker] = cfg["spot_fb"]
+        if ticker not in spots:
+            try:
+                hist = yf.Ticker(cfg["yf"]).history(period="1d")
+                spots[ticker] = float(hist["Close"].iloc[-1]) if not hist.empty else cfg["spot_fb"]
+            except Exception:
+                spots[ticker] = cfg["spot_fb"]
+
     ibov_pts = 165000.0
+    if token_brapi:
+        try:
+            r = requests.get(f"{base_brapi}/^BVSP?token={token_brapi}", timeout=5)
+            if r.status_code == 200:
+                res = r.json().get("results", [])
+                if res and float(res[0].get("regularMarketPrice") or 0) > 50000:
+                    return spots, float(res[0]["regularMarketPrice"])
+        except Exception:
+            pass
     try:
         hist_idx = yf.Ticker("^BVSP").history(period="1d")
         if not hist_idx.empty and float(hist_idx["Close"].iloc[-1]) > 50000:
@@ -352,20 +378,13 @@ def montar_anotacoes_fora(col_vol, col_oi, max_eixo):
             x=offset_x, y=idx_y, text=texto,
             xanchor="left" if lado_pos else "right",
             yanchor="middle", showarrow=False,
-            font=dict(size=15, color="#FFFFFF")
+            font=dict(size=13, color="#FFFFFF")
         ))
     return anotacoes
 
-# Amplia a escala horizontal (2.45x) para comportar a fonte maior (size=13) sem cortar
 max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 2.45
 max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 2.45
 max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 2.50
-
-
-# Amplia a escala horizontal (2.15x) para caber Vol + (OI) sempre fora das barras
-max_d = max(grp["DEX_OI"].abs().max(), grp["DEX_Vol"].abs().max(), 0.5) * 2.15
-max_g = max(grp["GEX_OI"].abs().max(), grp["GEX_Vol"].abs().max(), 0.1) * 2.15
-max_v = max(grp["Vanna_OI"].abs().max(), grp["Vanna_Vol"].abs().max(), 0.05) * 2.20
 
 layout_triplo = dict(
     paper_bgcolor="#090C10", plot_bgcolor="#0D1117",
@@ -382,12 +401,7 @@ with col_d:
     fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 145, 0, 0.25)" for v in grp["DEX_OI"]]))
     fig_d.add_trace(go.Bar(y=y_vals, x=grp["DEX_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF9100" for v in grp["DEX_Vol"]], width=0.45))
     fig_d.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
-    fig_d.update_layout(
-        title=dict(text="DELTA FLOW (DEX) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")),
-        xaxis=dict(range=[-max_d, max_d], gridcolor="#1C2128", zerolinecolor="#475569"),
-        annotations=montar_anotacoes_fora("DEX_Vol", "DEX_OI", max_d),
-        **layout_triplo
-    )
+    fig_d.update_layout(title=dict(text="DELTA FLOW (DEX) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_d, max_d], gridcolor="#1C2128", zerolinecolor="#475569"), annotations=montar_anotacoes_fora("DEX_Vol", "DEX_OI", max_d), **layout_triplo)
     st.plotly_chart(fig_d, use_container_width=True)
 
 with col_g:
@@ -395,12 +409,7 @@ with col_g:
     fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_OI"], orientation="h", marker_color=["rgba(170, 0, 255, 0.28)" if v >= 0 else "rgba(255, 145, 0, 0.28)" for v in grp["GEX_OI"]]))
     fig_g.add_trace(go.Bar(y=y_vals, x=grp["GEX_Vol"], orientation="h", marker_color=["#AA00FF" if v >= 0 else "#FF9100" for v in grp["GEX_Vol"]], width=0.45))
     fig_g.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
-    fig_g.update_layout(
-        title=dict(text="EXPOSICAO GAMA (GEX) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")),
-        xaxis=dict(range=[-max_g, max_g], gridcolor="#1C2128", zerolinecolor="#475569"),
-        annotations=montar_anotacoes_fora("GEX_Vol", "GEX_OI", max_g),
-        **layout_triplo
-    )
+    fig_g.update_layout(title=dict(text="EXPOSICAO GAMA (GEX) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_g, max_g], gridcolor="#1C2128", zerolinecolor="#475569"), annotations=montar_anotacoes_fora("GEX_Vol", "GEX_OI", max_g), **layout_triplo)
     st.plotly_chart(fig_g, use_container_width=True)
 
 with col_v:
@@ -408,12 +417,7 @@ with col_v:
     fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_OI"], orientation="h", marker_color=["rgba(0, 230, 118, 0.25)" if v >= 0 else "rgba(255, 23, 68, 0.25)" for v in grp["Vanna_OI"]]))
     fig_v.add_trace(go.Bar(y=y_vals, x=grp["Vanna_Vol"], orientation="h", marker_color=["#00E676" if v >= 0 else "#FF1744" for v in grp["Vanna_Vol"]], width=0.45))
     fig_v.add_hline(y=spot_idx, line_dash="dash", line_color="#00E5FF", line_width=2, annotation_text=spot_txt, annotation_position="top left", annotation_font=dict(color="#00E5FF", size=11))
-    fig_v.update_layout(
-        title=dict(text="VANNA (dDelta/dVol) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")),
-        xaxis=dict(range=[-max_v, max_v], gridcolor="#1C2128", zerolinecolor="#475569"),
-        annotations=montar_anotacoes_fora("Vanna_Vol", "Vanna_OI", max_v),
-        **layout_triplo
-    )
+    fig_v.update_layout(title=dict(text="VANNA (dDelta/dVol) • Hoje (Acum.)", font=dict(size=14, color="#FFFFFF")), xaxis=dict(range=[-max_v, max_v], gridcolor="#1C2128", zerolinecolor="#475569"), annotations=montar_anotacoes_fora("Vanna_Vol", "Vanna_OI", max_v), **layout_triplo)
     st.plotly_chart(fig_v, use_container_width=True)
 
 l_ib1, l_ib2, l_ib3 = st.columns(3)
@@ -421,7 +425,7 @@ with l_ib1:
     st.markdown("""<div style="background-color:#11161D; border:1px solid #00E676; border-radius:8px; padding:12px; font-size:0.82rem; height:100%;">
     <b style="color:#00E676;">▲ DELTA FLOW (DEX) — Direcao do Hedge</b><br>
     • <b>1º Numero (Branco) & Barra Clara:</b> <b>Fluxo de Hoje (Vol)</b>.<br>
-    • <b>2º Numero (Entre Parenteses) & Barra Escura:</b> <b>Acumulado (OI)</b>.<br>
+    • <b>2º Numero (Parenteses) & Barra Escura:</b> <b>Acumulado (OI)</b>.<br>
     • <b>Verde (+ Direita):</b> Compra de indice/acoes. <b>Laranja (- Esquerda):</b> Venda.
     </div>""", unsafe_allow_html=True)
 with l_ib2:
@@ -438,8 +442,6 @@ with l_ib3:
     • <b>Verde (+ Direita):</b> Queda da IV gera recompra de WIN (alta).<br>
     • <b>Vermelho (- Esquerda):</b> Alta da IV gera venda de WIN (queda).
     </div>""", unsafe_allow_html=True)
-
-
 st.write("")
 st.markdown("### 🏦 MATRIZ ACUMULADA POR NIVEL DO IBOV / WIN (SOMA DE TODOS OS ATIVOS)")
 st.caption("Soma e acumula OI, Volume, GEX e DEX de todas as blue chips e BOVA11 em cada regiao de pontuacao do indice.")
